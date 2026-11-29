@@ -793,13 +793,17 @@ export type Database = {
           channel_title: string | null
           created_at: string | null
           current_time_seconds: number | null
+          duration_seconds: number | null
           id: string
           is_deleted: boolean
           is_favorite: boolean
           is_playing: boolean | null
+          paused_at: string | null
+          paused_by: string | null
           played_at: string | null
           queued_at: string | null
           queued_by: string
+          started_at: string | null
           status: string
           thumbnail_url: string | null
           title: string
@@ -809,13 +813,17 @@ export type Database = {
           channel_title?: string | null
           created_at?: string | null
           current_time_seconds?: number | null
+          duration_seconds?: number | null
           id?: string
           is_deleted?: boolean
           is_favorite?: boolean
           is_playing?: boolean | null
+          paused_at?: string | null
+          paused_by?: string | null
           played_at?: string | null
           queued_at?: string | null
           queued_by: string
+          started_at?: string | null
           status?: string
           thumbnail_url?: string | null
           title: string
@@ -825,13 +833,17 @@ export type Database = {
           channel_title?: string | null
           created_at?: string | null
           current_time_seconds?: number | null
+          duration_seconds?: number | null
           id?: string
           is_deleted?: boolean
           is_favorite?: boolean
           is_playing?: boolean | null
+          paused_at?: string | null
+          paused_by?: string | null
           played_at?: string | null
           queued_at?: string | null
           queued_by?: string
+          started_at?: string | null
           status?: string
           thumbnail_url?: string | null
           title?: string
@@ -929,9 +941,17 @@ export type Database = {
       is_twigeo: { Args: never; Returns: boolean }
       jwt_email: { Args: never; Returns: string }
       link_my_player: { Args: never; Returns: Json }
+      music_catch_up: { Args: never; Returns: undefined }
+      music_pause: { Args: never; Returns: undefined }
+      music_resume: { Args: never; Returns: undefined }
+      music_stop: { Args: never; Returns: undefined }
       my_player_name: { Args: never; Returns: string }
       tv_advance_queue: { Args: { p_current?: string }; Returns: undefined }
       tv_save_position: {
+        Args: { p_id: string; p_seconds: number }
+        Returns: undefined
+      }
+      tv_set_duration: {
         Args: { p_id: string; p_seconds: number }
         Returns: undefined
       }
