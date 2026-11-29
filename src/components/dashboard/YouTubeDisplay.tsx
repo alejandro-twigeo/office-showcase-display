@@ -136,13 +136,26 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
   };
   // ⏸ Pause / ▶ Resume for everyone, and ⏹ Stop, which first asks whether to clear the queue.
   // Logged in only (on the TV it opens the Play page). Pause stops the clock, so every screen holds.
-  const paused = !!(currentVideo as ClockSong | null)?.paused_at;
+  const serverPaused = !!(currentVideo as ClockSong | null)?.paused_at;
+  // The click shows at once on this screen; the database then tells every other screen
+  const [pending, setPending] = useState<boolean | null>(null);
+  const paused = pending ?? serverPaused;
+  useEffect(() => {
+    if (pending !== null && pending === serverPaused) setPending(null);
+  }, [pending, serverPaused]);
   const [stopAsk, setStopAsk] = useState(false);
   useEffect(() => setStopAsk(false), [currentVideo?.id]);
   const music = async (fn: "music_pause" | "music_resume" | "music_stop", e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!me) return openMusic();
-    await tvRpc(fn, {});
+    if (fn !== "music_stop") setPending(fn === "music_pause");
+    const { error } = await tvRpc(fn, {});
+    if (error) {
+      // Say why, instead of quietly doing nothing
+      setPending(null);
+      const missing = /could not find|does not exist|PGRST202|42883/i.test(`${error.code ?? ""} ${error.message ?? ""}`);
+      showNote(missing ? "Pause needs the music database update (migrations 0006 and 0007)" : `Couldn’t ${fn === "music_stop" ? "stop" : fn === "music_pause" ? "pause" : "resume"}: ${error.message}`);
+    }
     refreshQueue();
   };
   const togglePause = (e: React.MouseEvent) => music(paused ? "music_resume" : "music_pause", e);
@@ -154,13 +167,14 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
   };
 
   // A short note over the video: why a drag didn't work, or that a new order couldn't be saved
-  const [queueNote, setQueueNote] = useState<"login" | "failed" | null>(null);
+  // ("login", "failed", or any other text to show as it is)
+  const [queueNote, setQueueNote] = useState<string | null>(null);
   const noteTimer = useRef<ReturnType<typeof setTimeout>>();
-  const showNote = (n: "login" | "failed") => {
+  function showNote(n: string) {
     setQueueNote(n);
     clearTimeout(noteTimer.current);
-    noteTimer.current = setTimeout(() => setQueueNote(null), 4000);
-  };
+    noteTimer.current = setTimeout(() => setQueueNote(null), n === "login" || n === "failed" ? 4000 : 8000);
+  }
   useEffect(() => () => clearTimeout(noteTimer.current), []);
   // The round-cornered square buttons under the video (⏸ ⏭ ⏹)
   const ctrlBase =
@@ -175,6 +189,9 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
   // The song playing, with its start time and length, for the player's callbacks
   const clockRef = useRef<ClockSong | null>(null);
   clockRef.current = (currentVideo as ClockSong | null) ?? null;
+  // Paused or not, for the player's callbacks
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   // Tell the server how long the song is, once per song, as soon as the player knows
   const durationSentFor = useRef<string | null>(null);
   const reportDuration = useCallback(() => {
@@ -338,7 +355,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
             // Jump to the exact spot on the clock (the start parameter is whole seconds), then play.
             // Autoplay is often blocked by the browser, so ask explicitly.
             playerRef.current?.seekTo(positionOf(clockRef.current), true);
-            if (clockRef.current?.paused_at) {
+            if (pausedRef.current) {
               playerRef.current?.pauseVideo();
             } else {
               playerRef.current?.playVideo();
@@ -361,7 +378,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
               handleVideoEnd();
             } else if (event.data === 1) {
               reportDuration();
-            } else if (event.data === 2 && !clockRef.current?.paused_at) {
+            } else if (event.data === 2 && !pausedRef.current) {
               // Only the shared Pause button pauses the music, not a single screen
               playerRef.current?.playVideo();
             }
@@ -423,7 +440,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
         return;
       }
       const song = clockRef.current;
-      if (song?.paused_at) {
+      if (pausedRef.current) {
         if (state === 1 || state === 3) p.pauseVideo();
         return;
       }
@@ -440,18 +457,17 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
     return () => clearInterval(id);
   }, [currentVideo?.id, handleVideoEnd]);
 
-  // Pause / resume from any screen: every screen follows at once
-  const pausedAt = (currentVideo as ClockSong | null)?.paused_at ?? null;
+  // Pause / resume from any screen: every screen follows at once (this one even before the database answers)
   useEffect(() => {
     const p = playerRef.current;
     if (!p || !playerReadyRef.current) return;
-    if (pausedAt) {
+    if (paused) {
       p.pauseVideo();
     } else {
       p.seekTo(positionOf(clockRef.current), true);
       p.playVideo();
     }
-  }, [pausedAt]);
+  }, [paused]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -573,8 +589,10 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
                       Log in
                     </button>
                   </>
-                ) : (
+                ) : queueNote === "failed" ? (
                   <span className="pr-[0.6em]">Couldn&rsquo;t save the new order. Try again.</span>
+                ) : (
+                  <span className="pr-[0.6em]">{queueNote}</span>
                 )}
               </div>
             )}
