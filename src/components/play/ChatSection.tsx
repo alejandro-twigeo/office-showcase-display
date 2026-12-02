@@ -2,13 +2,16 @@ import { PlayerAvatar } from '@/components/PlayerAvatar';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useChat, useChatTyping, chatAgo, CHAT_MAX_LEN, type ChatMessage } from "@/hooks/useChat";
+import { useChat, useChatTyping, chatAgo, CHAT_MAX_LEN, PHOTO_ONLY, type ChatMessage } from "@/hooks/useChat";
+import { shrinkPhoto, type ChatPhoto } from "@/lib/chatImage";
+import { CameraIcon } from "@/components/HandCameraIcon";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import { TypingDots } from "@/components/TypingDots";
 import { useIsAdmin } from "@/hooks/usePlayer";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Send, Trash2, Loader2, Newspaper, ArrowUpRight } from "lucide-react";
+import { Send, Trash2, Loader2, Newspaper, ArrowUpRight, X } from "lucide-react";
 import { PeaceIcon } from "@/components/HandIcons";
 import { useNewsTopic } from "@/hooks/useNewsTopic";
 import { MentionText } from "@/components/MentionText";
@@ -26,7 +29,7 @@ const mentionQuery = (text: string) => text.match(/@([\p{L}\d'\-]*)$/u)?.[1];
  * write in stays at the bottom.
  */
 export function ChatSection({ playerName, fill = false }: { playerName: string; fill?: boolean }) {
-  const { messages, isLoading, post, remove, now } = useChat();
+  const { messages, images, isLoading, post, postImage, remove, now } = useChat();
   const { typing, notify, stop } = useChatTyping(playerName);
   // Something to talk about: today's news, one headline at a time, with its link
   const topic = useNewsTopic();
@@ -45,6 +48,25 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
 
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
+  // A photo to share: picked (or taken) with the camera button, shrunk on the phone first
+  const [photo, setPhoto] = useState<ChatPhoto | null>(null);
+  const [shrinking, setShrinking] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const pickPhoto = async (file?: File) => {
+    if (!file) return;
+    setError("");
+    setShrinking(true);
+    try {
+      setPhoto(await shrinkPhoto(file));
+    } catch (e) {
+      setError((e as Error).message || "Couldn't read that photo");
+    } finally {
+      setShrinking(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+  // A photo opened full screen
+  const [viewing, setViewing] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   // @-tagging: suggest people while typing "@na…"
@@ -71,11 +93,28 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
 
   const send = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.trim()) return;
+    if (!draft.trim() && !photo) return;
     setError("");
     stop();
+    if (photo) {
+      postImage.mutate(
+        { body: draft, image: photo },
+        {
+          onSuccess: () => {
+            setDraft("");
+            setPhoto(null);
+          },
+          onError: (err) => {
+            const msg = (err as { message?: string })?.message ?? "";
+            setError(/could not find|does not exist|PGRST202/i.test(msg) ? "Photos need the chat database update (migration 0010)" : msg || "Couldn't send. Try again.");
+          },
+        }
+      );
+      return;
+    }
     post.mutate({ body: draft, created_by: playerName }, { onSuccess: () => setDraft(""), onError: () => setError("Couldn't send. Try again.") });
   };
+  const sending = post.isPending || postImage.isPending;
 
   const askDelete = (m: ChatMessage) => {
     if (confirmDelete !== m.id) {
@@ -150,7 +189,19 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
                       tail={lastOfRun}
                       className="px-3 py-1.5 text-left text-sm leading-snug"
                     >
-                      <MentionText text={m.body} playerNames={playerNames} avatars={avatars} />
+                      {/* A shared photo: tap for full screen */}
+                      {images.get(m.id) && (
+                        <button type="button" onClick={() => setViewing(images.get(m.id)!.data)} className="-mx-1.5 mb-1 mt-0.5 block overflow-hidden rounded-xl" aria-label="Open the photo">
+                          <img
+                            src={images.get(m.id)!.data}
+                            alt=""
+                            loading="lazy"
+                            className="max-h-60 w-auto max-w-full object-cover"
+                            style={images.get(m.id)!.width && images.get(m.id)!.height ? { aspectRatio: `${images.get(m.id)!.width} / ${images.get(m.id)!.height}` } : undefined}
+                          />
+                        </button>
+                      )}
+                      {!(images.get(m.id) && m.body === PHOTO_ONLY) && <MentionText text={m.body} playerNames={playerNames} avatars={avatars} />}
                     </ChatBubble>
                     {(mine || isAdmin) && (
                       <span className="self-center">
@@ -174,7 +225,7 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
           )}
         </div>
 
-        {messages.length < 4 && !draft && (
+        {messages.length < 4 && !draft && !photo && (
           <div className="flex flex-wrap gap-1.5">
             {starters.map((t) => (
               <button
@@ -203,7 +254,38 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
             ))}
           </div>
         )}
+        {/* The photo about to be shared, with a way to drop it */}
+        {(photo || shrinking) && (
+          <div className="flex items-center gap-2">
+            {photo ? (
+              <img src={photo.data} alt="" className="h-16 w-auto max-w-[8rem] rounded-lg object-cover shadow-sm" />
+            ) : (
+              <span className="flex h-16 w-16 items-center justify-center rounded-lg bg-muted">
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              </span>
+            )}
+            <span className="text-xs text-muted-foreground">{photo ? "Add a caption, or just send it" : "Getting the photo ready…"}</span>
+            {photo && (
+              <button type="button" onClick={() => setPhoto(null)} aria-label="Remove the photo" className="ml-auto rounded-full p-1 text-muted-foreground hover:bg-muted">
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
         <form onSubmit={send} className="flex gap-2">
+          {/* Share a photo: it's shrunk on the phone, and it goes when the chat clears */}
+          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => pickPhoto(e.target.files?.[0])} />
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 w-10 shrink-0 p-0 text-primary"
+            onClick={() => fileRef.current?.click()}
+            disabled={shrinking || sending}
+            aria-label="Share a photo"
+            title="Share a photo (it goes when the chat clears)"
+          >
+            <CameraIcon weight={3} className="h-6 w-6" />
+          </Button>
           <Input
             value={draft}
             onChange={(e) => {
@@ -211,15 +293,16 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
               setError("");
               notify();
             }}
-            placeholder="Say something… type @ to tag someone"
+            placeholder={photo ? "Add a caption…" : "Say something… type @ to tag someone"}
             className="h-10 text-sm"
             enterKeyHint="send"
           />
-          <Button type="submit" className="h-10 shrink-0 gap-1" disabled={!draft.trim() || post.isPending} aria-label="Send">
-            {post.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          <Button type="submit" className="h-10 shrink-0 gap-1" disabled={(!draft.trim() && !photo) || sending || shrinking} aria-label="Send">
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </Button>
         </form>
         {error && <p className="text-xs text-destructive">{error}</p>}
+        {viewing && <ImageLightbox src={viewing} onClose={() => setViewing(null)} />}
       </CardContent>
     </Card>
   );

@@ -5,7 +5,8 @@ import { useMe, ACTIONABLE } from "@/hooks/useMe";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
-import { chatAgo, CHAT_MAX_LEN, useChatTyping, type ChatMessage } from "@/hooks/useChat";
+import { chatAgo, CHAT_MAX_LEN, PHOTO_ONLY, useChatImages, useChatTyping, type ChatMessage } from "@/hooks/useChat";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import { TypingDots } from "@/components/TypingDots";
 import { useNewsTopic } from "@/hooks/useNewsTopic";
 import { ArrowUpRight, Newspaper } from "lucide-react";
@@ -40,6 +41,9 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
   const playerNames = useMemo(() => [...avatars.keys()], [avatars]);
   const colourOf = (n: string) => botColour(avatars.get(n), n);
   const shown = messages.slice(-12);
+  // Shared photos; on a laptop, click one to see it full screen
+  const images = useChatImages();
+  const [viewing, setViewing] = useState<string | null>(null);
   const isMe = (n: string) => !!me && n.trim().toLowerCase() === me.trim().toLowerCase();
   // Someone writing (on a phone or a laptop): small orange dots at the bottom right
   const { typing, notify, stop } = useChatTyping(me);
@@ -101,7 +105,19 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
                   )}
                 </span>
                 <ChatBubble color={colourOf(m.created_by)} side={mine ? "right" : "left"} tail={lastOfRun} className="px-[0.85em] py-[0.4em] leading-snug">
-                  <MentionText text={m.body} playerNames={playerNames} avatars={avatars} />
+                  {images.get(m.id) && (
+                    <img
+                      src={images.get(m.id)!.data}
+                      alt=""
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewing(images.get(m.id)!.data);
+                      }}
+                      className="-mx-[0.45em] mb-[0.3em] mt-[0.1em] block max-h-[9em] w-auto max-w-[calc(100%+0.9em)] cursor-zoom-in rounded-[0.8em] object-cover"
+                      style={images.get(m.id)!.width && images.get(m.id)!.height ? { aspectRatio: `${images.get(m.id)!.width} / ${images.get(m.id)!.height}` } : undefined}
+                    />
+                  )}
+                  {!(images.get(m.id) && m.body === PHOTO_ONLY) && <MentionText text={m.body} playerNames={playerNames} avatars={avatars} />}
                 </ChatBubble>
               </div>
               {lastOfRun && (
@@ -146,6 +162,7 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
           </button>
         </form>
       )}
+      {viewing && <ImageLightbox src={viewing} onClose={() => setViewing(null)} />}
     </Card>
   );
 }

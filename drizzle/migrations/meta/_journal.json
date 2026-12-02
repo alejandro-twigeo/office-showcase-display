@@ -71,6 +71,13 @@
       "when": 1795957788097,
       "tag": "0009_09_music_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795960000000,
+      "tag": "0010_10_chat_images",
+      "breakpoints": true
     }
   ]
 }
