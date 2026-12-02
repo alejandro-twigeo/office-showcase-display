@@ -15,6 +15,17 @@ export interface ChatMessage {
   last_activity_at: string;
 }
 
+/** A photo shared in the chat, as a data URL (it lives and goes with its message) */
+export interface ChatImage {
+  message_id: string;
+  data: string;
+  width: number | null;
+  height: number | null;
+}
+
+/** A photo-only message has this as its text; the photo says the rest */
+export const PHOTO_ONLY = "📷";
+
 // The chat table isn't in the generated types yet
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const chatTable = () => (supabase as any).from("chat_messages");
@@ -39,11 +50,17 @@ export function useChat() {
     },
   });
 
+  const images = useChatImages();
+
   useEffect(() => {
     const channel = supabase
       .channel(channelName)
       .on("postgres_changes", { event: "*", schema: "public", table: "chat_messages" }, () => {
         queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
+        queryClient.invalidateQueries({ queryKey: ["chat-images"] });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_images" }, () => {
+        queryClient.invalidateQueries({ queryKey: ["chat-images"] });
       })
       .subscribe();
     return () => {
@@ -68,13 +85,31 @@ export function useChat() {
     return all.slice(start);
   }, [all, now]);
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
+    queryClient.invalidateQueries({ queryKey: ["chat-images"] });
+  };
 
   const post = useMutation({
     mutationFn: async (data: { body: string; created_by: string }) => {
       const { error } = await chatTable().insert({
         body: data.body.trim().slice(0, CHAT_MAX_LEN),
         created_by: data.created_by,
+      });
+      if (error) throw error;
+    },
+    onSuccess: invalidate,
+  });
+
+  // Share a photo (already shrunk, see lib/chatImage), with an optional caption
+  const postImage = useMutation({
+    mutationFn: async (data: { body: string; image: { data: string; width: number; height: number } }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase as any).rpc("chat_post_image", {
+        p_body: data.body.trim().slice(0, CHAT_MAX_LEN),
+        p_data: data.image.data,
+        p_width: data.image.width,
+        p_height: data.image.height,
       });
       if (error) throw error;
     },
@@ -89,7 +124,29 @@ export function useChat() {
     onSuccess: invalidate,
   });
 
-  return { messages, isLoading, post, remove, now };
+  return { messages, images, isLoading, post, postImage, remove, now };
+}
+
+/**
+ * Photos shared in the chat, by message id: the latest few. They go when their message goes
+ * (see drizzle/migrations/0010_10_chat_images.sql). useChat keeps them live.
+ */
+export function useChatImages() {
+  const { data: rows = [] } = useQuery<ChatImage[]>({
+    queryKey: ["chat-images"],
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase as any)
+        .from("chat_images")
+        .select("message_id, data, width, height")
+        .order("created_at", { ascending: false })
+        .limit(12);
+      if (error) return []; // before the photo database change is in
+      return (data ?? []) as ChatImage[];
+    },
+  });
+  return useMemo(() => new Map(rows.map((r) => [r.message_id, r])), [rows]);
 }
 
 export function chatAgo(iso: string, now = Date.now()) {
