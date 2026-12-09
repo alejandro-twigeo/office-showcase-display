@@ -12,6 +12,7 @@ import { ACTIONABLE, useMe } from "@/hooks/useMe";
 import { QueueAdder } from "./QueueAdder";
 import { QueueStrip } from "./QueueStrip";
 import { NowPlayingIcon } from "./NowPlayingIcon";
+import { setMusicOn } from "@/lib/musicSession";
 
 /** queued_by on songs that YouTube Mix added (see supabase/functions/youtube-mix) */
 const MIX_BY = "🎵 YouTube Mix";
@@ -28,7 +29,7 @@ declare global {
   }
 }
 
-type YTPlayer = {
+export type YTPlayer = {
   loadVideoById: (videoId: string, startSeconds?: number) => void;
   playVideo: () => void;
   pauseVideo: () => void;
@@ -44,7 +45,7 @@ type YTPlayer = {
 
 // The TV isn't logged in, so it only changes the queue through database functions made for it
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const tvRpc = (fn: string, args: Record<string, unknown>) => (supabase as any).rpc(fn, args);
+export const tvRpc = (fn: string, args: Record<string, unknown>) => (supabase as any).rpc(fn, args);
 
 /**
  * The shared music runs on the server's clock: each song has the time it started and its length
@@ -52,7 +53,7 @@ const tvRpc = (fn: string, args: Record<string, unknown>) => (supabase as any).r
  * so all screens are in sync, and a song is over when its time is up, whether anyone is watching
  * or not. What's missed is missed. Pause is for everyone at once (the ⏸ button), never one screen.
  */
-type ClockSong = {
+export type ClockSong = {
   id: string;
   started_at?: string | null;
   duration_seconds?: number | null;
@@ -61,7 +62,7 @@ type ClockSong = {
   paused_at?: string | null;
   paused_by?: string | null;
 };
-const positionOf = (s: ClockSong | null | undefined) =>
+export const positionOf = (s: ClockSong | null | undefined) =>
   s?.started_at
     ? Math.max(0, ((s.paused_at ? Date.parse(s.paused_at) : Date.now()) - Date.parse(s.started_at)) / 1000)
     : s?.current_time_seconds ?? 0;
@@ -71,7 +72,7 @@ const MAX_DRIFT_S = 3;
 const ytAPIReadyCallbacks: Array<() => void> = [];
 let ytAPILoaded = false;
 
-function loadYouTubeAPI(onReady: () => void) {
+export function loadYouTubeAPI(onReady: () => void) {
   ytAPIReadyCallbacks.push(onReady);
 
   if (ytAPILoaded) return;
@@ -84,11 +85,15 @@ function loadYouTubeAPI(onReady: () => void) {
     return;
   }
 
+  // Another player on the page (the private preview on Play) may be loading the API too: keep its callback
+  const previous = window.onYouTubeIframeAPIReady;
   window.onYouTubeIframeAPIReady = () => {
+    previous?.();
     ytAPIReadyCallbacks.forEach((cb) => cb());
     ytAPIReadyCallbacks.length = 0;
   };
 
+  if (document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) return;
   const script = document.createElement("script");
   script.src = "https://www.youtube.com/iframe_api";
   document.head.appendChild(script);
@@ -207,6 +212,8 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
   const pendingVideoIdRef = useRef<string | undefined>(undefined);
   // True when the TV browser refused to autoplay with sound and we fell back to muted
   const [soundBlocked, setSoundBlocked] = useState(false);
+  // Muted by the fallback below: then this screen isn't playing the music out loud
+  const mutedRef = useRef(false);
 
   // TV browsers often block autoplay with sound when nobody has clicked the page.
   // If playback hasn't started shortly after we ask, retry muted so the video at least runs.
@@ -217,6 +224,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
       const state = p.getPlayerState(); // 1 = playing, 3 = buffering
       if (state !== 1 && state !== 3) {
         p.mute();
+        mutedRef.current = true;
         p.playVideo();
         setSoundBlocked(true);
       }
@@ -225,8 +233,10 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
 
   const enableSound = useCallback(() => {
     playerRef.current?.unMute();
+    mutedRef.current = false;
     playerRef.current?.playVideo();
     setSoundBlocked(false);
+    setMusicOn(true);
   }, []);
 
   // Briefly spotlight a video when someone adds it to the queue
@@ -378,6 +388,8 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
               handleVideoEnd();
             } else if (event.data === 1) {
               reportDuration();
+              // Playing out loud on this screen: the Play page keeps it going in its top bar
+              if (!mutedRef.current) setMusicOn(true);
             } else if (event.data === 2 && !pausedRef.current) {
               // Only the shared Pause button pauses the music, not a single screen
               playerRef.current?.playVideo();

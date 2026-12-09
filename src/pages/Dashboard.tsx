@@ -5,8 +5,8 @@ import { TvFeatureDisplay } from "@/components/dashboard/TvFeatureDisplay";
 import { Clock } from "@/components/dashboard/Clock";
 import { OfficeStrip } from "@/components/dashboard/OfficeStrip";
 import { GamesTile } from "@/components/dashboard/GamesTile";
-import { PlaySideTile, GeoTile } from "@/components/dashboard/StreetViewDisplay";
 import { RiddlesPanel } from "@/components/dashboard/RiddlesPanel";
+import { SwapTimer } from "@/components/dashboard/SwapTimer";
 import { ThisWeekCard } from "@/components/dashboard/WeekTiles";
 import { PlayQr } from "@/components/dashboard/JoinCard";
 import { useAutoReload } from "@/hooks/useAutoReload";
@@ -61,11 +61,29 @@ export default function Dashboard() {
   );
 }
 
-/** The poll slot. Today's news no longer takes turns here: it's a topic in the chat now. */
-function PollNewsSlot({ tvFeatureMode }: { tvFeatureMode: "polls" | "flow" }) {
+/** How long the poll and the riddles each stay before they swap */
+const POLL_RIDDLES_EVERY_MS = 60_000;
+
+/**
+ * The poll slot takes turns: the poll of the day (or Flow), then both riddles, a minute each.
+ * ?riddle in the address starts on the riddles. (News is a chat topic now; GeoGuessr is just one of the games.)
+ */
+function PollRiddlesSlot({ tvFeatureMode }: { tvFeatureMode: "polls" | "flow" }) {
+  const [slot, setSlot] = useState(() => (new URLSearchParams(window.location.search).has("riddle") ? 1 : 0));
+  useEffect(() => {
+    const id = setInterval(() => setSlot((s) => (s + 1) % 2), POLL_RIDDLES_EVERY_MS);
+    return () => clearInterval(id);
+  }, []);
   return (
     <div className="relative h-full">
-      <TvFeatureDisplay mode={tvFeatureMode} />
+      {slot === 0 ? (
+        <div key="feature" className="h-full animate-in fade-in duration-700">
+          <TvFeatureDisplay mode={tvFeatureMode} />
+        </div>
+      ) : (
+        <RiddlesPanel key="riddles" />
+      )}
+      <SwapTimer durationMs={POLL_RIDDLES_EVERY_MS} cycleKey={slot} />
     </div>
   );
 }
@@ -85,7 +103,7 @@ function useNarrow() {
 
 /**
  * The TV page on a phone: one column, each tile at a fixed height so everything inside has room.
- * Chat first, then kudos, the poll, both riddles, this week's leader, the games and the GeoGuessr photos.
+ * Chat first, then kudos, the poll, both riddles, this week's leader and the games.
  * No music player here: a phone opening the TV page shouldn't start playing the office music.
  */
 function PhoneZones({ tvFeatureMode }: { tvFeatureMode: "polls" | "flow" }) {
@@ -99,7 +117,7 @@ function PhoneZones({ tvFeatureMode }: { tvFeatureMode: "polls" | "flow" }) {
         <KudosTile />
       </div>
       <div className="min-h-[220px] overflow-hidden rounded-xl">
-        <PollNewsSlot tvFeatureMode={tvFeatureMode} />
+        <TvFeatureDisplay mode={tvFeatureMode} />
       </div>
       <div className="h-[300px]">
         <RiddlesPanel />
@@ -108,7 +126,6 @@ function PhoneZones({ tvFeatureMode }: { tvFeatureMode: "polls" | "flow" }) {
       <div className="h-[560px]">
         <GamesTile />
       </div>
-      <GeoTile className="h-[300px]" />
     </div>
   );
 }
@@ -116,9 +133,9 @@ function PhoneZones({ tvFeatureMode }: { tvFeatureMode: "polls" | "flow" }) {
 /**
  * The three zones. Every section has a fixed home. Tiles are as tall as their content,
  * and one tile per column takes whatever room is left, so there's no empty space:
- *  - Play: games with their podiums (fills), then both riddles / GeoGuessr photos
+ *  - Play: who's leading the week (with 2nd and 3rd), then the games with their podiums
  *  - Together (a little wider than the others): now playing (compact, or a 16:9 video with the queue under it), then kudos (fills)
- *  - This week: who's leading (with 2nd and 3rd), the poll (answers 2×2; news is a chat topic now),
+ *  - Talk: the poll taking turns with both riddles,
  *    and the office chat filling the rest. Every tile keeps its place, chat or no chat.
  */
 function Zones({ desktop, tvFeatureMode }: { desktop: boolean; tvFeatureMode: "polls" | "flow" }) {
@@ -142,13 +159,13 @@ function Zones({ desktop, tvFeatureMode }: { desktop: boolean; tvFeatureMode: "p
   // Columns are fixed shares (minmax(0, …)), so nothing inside can push one wider than its share
   return (
     <div className={desktop ? "h-full min-h-0 grid grid-cols-[minmax(0,3.9fr)_minmax(0,4.7fr)_minmax(0,3.4fr)] gap-3" : "h-auto lg:h-full flex flex-col lg:grid lg:grid-cols-[minmax(0,3.9fr)_minmax(0,4.7fr)_minmax(0,3.4fr)] gap-3 lg:gap-[clamp(12px,1vw,20px)] lg:min-h-0"}>
-      {/* Play */}
+      {/* Play: everything about the games together. Who's leading the week, then the games filling the rest */}
       <div className="min-h-0 flex flex-col gap-3 lg:gap-[clamp(12px,1vw,20px)]">
-        <div className={`${tile} flex-[3.2]`}>
-          <GamesTile />
+        <div className={fit}>
+          <ThisWeekCard compact />
         </div>
-        <div className={`${tile} flex-[1.4]`}>
-          <PlaySideTile />
+        <div className={`${tile} flex-1`}>
+          <GamesTile />
         </div>
       </div>
 
@@ -167,22 +184,18 @@ function Zones({ desktop, tvFeatureMode }: { desktop: boolean; tvFeatureMode: "p
         </div>
       </div>
 
-      {/* This week */}
+      {/* Talk: the poll taking turns with the riddles, and the chat */}
       <div className="min-h-0 flex flex-col gap-3 lg:gap-[clamp(12px,1vw,20px)]">
-        {/* Leader, 2nd and 3rd, and the goal */}
-        <div className={fit}>
-          <ThisWeekCard compact />
-        </div>
         {tvFeatureMode === "flow" ? (
           // Flow (a chart) needs room, so it shares the column
           <div className={`${tile} flex-1 overflow-hidden rounded-xl`}>
-            <TvFeatureDisplay mode={tvFeatureMode} />
+            <PollRiddlesSlot tvFeatureMode={tvFeatureMode} />
           </div>
         ) : (
-          // The poll: as tall as it needs (answers 2×2, so a question on one or two lines both fit), up to a cap.
-          // The chat gets the rest
-          <div className={`${desktop ? "max-h-[260px]" : "min-h-[220px] lg:min-h-0 lg:max-h-[clamp(250px,18.5vw,400px)]"} shrink-0 overflow-hidden rounded-xl`}>
-            <PollNewsSlot tvFeatureMode={tvFeatureMode} />
+          // The poll and the riddles take turns here, so the slot has one fixed height (the riddles need it
+          // and nothing jumps when they swap). The chat gets the rest
+          <div className={`${desktop ? "h-[260px]" : "min-h-[220px] lg:min-h-0 lg:h-[clamp(250px,18.5vw,400px)]"} shrink-0 overflow-hidden rounded-xl`}>
+            <PollRiddlesSlot tvFeatureMode={tvFeatureMode} />
           </div>
         )}
         {/* Office chat: always here, takes the rest of the column */}

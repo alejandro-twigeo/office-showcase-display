@@ -110,7 +110,7 @@ function GlassMedal({ rank }: { rank: number }) {
 // When an office overtakes another, the medals glide over to their new owners with a small overshoot
 const MEDAL_MOVE = "transform 900ms cubic-bezier(0.34, 1.25, 0.64, 1)";
 
-/** Header cards: one per office with weather (°C and °F), local time, and this week's race points, with a gold, silver or bronze medal for the top three. */
+/** Header cards, in race order (most points first): one per office with weather (°C and °F), local time, and this week's race points, with a gold, silver or bronze medal for the top three. */
 export function OfficeStrip() {
   const a = useOfficeActivity();
   const { data: weather } = useOfficeWeather();
@@ -149,11 +149,57 @@ export function OfficeStrip() {
   // Offices that have points, in order: index 0 gets gold, 1 silver, 2 bronze
   const ranked = a.officePoints.filter((o) => o.points > 0).slice(0, 3);
   const rankKey = ranked.map((o) => o.office).join("|");
-  useLayoutEffect(measure, [rankKey, measure]);
+  // The cards stand in race order: most points first. Ties keep the usual order (Stockholm, New York, Varna)
+  const pointsOf = (o: string) => a.officePoints.find((p) => p.office === o)?.points ?? 0;
+  const shown = [...ORDER].sort((x, y) => pointsOf(y) - pointsOf(x) || ORDER.indexOf(x) - ORDER.indexOf(y));
+  const orderKey = shown.join("|");
+  useLayoutEffect(measure, [rankKey, orderKey, measure]);
+
+  // When an office overtakes another, the cards slide to their new places together with the medals.
+  // Each card's last position is kept; after a reorder it starts from there and glides to where it is now.
+  const cards = useRef<Record<string, HTMLDivElement | null>>({});
+  const lastLeft = useRef<Record<string, number>>({});
+  const remember = useCallback(() => {
+    for (const o of ORDER) {
+      const el = cards.current[o];
+      if (el && !el.style.transform) lastLeft.current[o] = el.getBoundingClientRect().left;
+    }
+  }, []);
+  useLayoutEffect(() => {
+    const frames: number[] = [];
+    for (const o of ORDER) {
+      const el = cards.current[o];
+      const before = lastLeft.current[o];
+      if (!el || before === undefined || !animate) continue;
+      const dx = before - el.getBoundingClientRect().left;
+      if (Math.abs(dx) < 1) continue;
+      el.style.transition = "none";
+      el.style.transform = `translateX(${dx}px)`;
+      frames.push(
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            el.style.transition = MEDAL_MOVE;
+            el.style.transform = "";
+          })
+        )
+      );
+    }
+    const t = setTimeout(remember, 1000);
+    if (!frames.length) remember();
+    return () => {
+      frames.forEach(cancelAnimationFrame);
+      clearTimeout(t);
+    };
+  }, [orderKey, animate, remember]);
+  // The window can change size between reorders: keep the remembered places up to date
+  useEffect(() => {
+    window.addEventListener("resize", remember);
+    return () => window.removeEventListener("resize", remember);
+  }, [remember]);
 
   return (
     <div ref={wrap} className="relative flex min-w-0 items-stretch justify-center gap-[clamp(8px,0.7vw,14px)]">
-      {ORDER.map((office) => {
+      {shown.map((office) => {
         const info = OFFICES[office];
         const place = OFFICE_PLACES[office];
         const w = weather?.[office];
@@ -166,6 +212,7 @@ export function OfficeStrip() {
         return (
           <div
             key={office}
+            ref={(el) => (cards.current[office] = el)}
             className="glass flex min-w-0 items-center gap-[clamp(8px,0.7vw,14px)] rounded-[clamp(12px,1vw,20px)] bg-[hsl(var(--card))] px-[clamp(10px,0.9vw,18px)] py-[clamp(6px,0.5vw,10px)]"
           >
             <span className="leading-none text-[clamp(20px,1.6vw,34px)]">{info.flag}</span>

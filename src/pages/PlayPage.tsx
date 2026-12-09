@@ -16,6 +16,7 @@ import { MusicTabIcon, HeartTabIcon, PeaceTabIcon } from '@/components/HandTabIc
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { OFFICE_FLAGS } from '@/hooks/usePlayer';
 import { ProfileEditor } from '@/components/play/ProfileEditor';
+import { MiniMusicPlayer } from '@/components/play/MiniMusicPlayer';
 import { AvatarPrompt } from '@/components/play/AvatarPrompt';
 import { useDeviceId } from '@/hooks/useDeviceId';
 import { usePresenceTrack } from '@/hooks/usePresenceCount';
@@ -136,7 +137,9 @@ export default function PlayPage() {
       <header className="sticky top-0 z-20 px-3 pt-3 sm:px-6">
         <div className="glass-bar mx-auto flex h-14 max-w-6xl items-center lg:max-w-[88rem] justify-between gap-3 rounded-full pl-4 pr-1.5 lg:grid lg:grid-cols-[1fr_auto_1fr]">
           <div className="flex min-w-0 items-center gap-3 lg:justify-self-start">
-            <img src={twigeoLogo} alt="Twigeo" className="h-6 w-auto object-contain" />
+            <img src={twigeoLogo} alt="Twigeo" className="h-6 w-auto shrink-0 object-contain" />
+            {/* The office music, when this laptop was playing it on the TV page: it keeps going here */}
+            <MiniMusicPlayer onOpen={() => openTab('youtube')} />
           </div>
 
           <nav className="hidden items-center gap-0.5 rounded-full bg-foreground/[0.04] p-1 lg:flex lg:justify-self-center">

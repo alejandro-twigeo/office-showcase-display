@@ -55,7 +55,7 @@ function getKeyboardRowTemplate(row: readonly string[], isMobile: boolean) {
   }
 
   return row
-    .map((key) => (key === 'enter' || key === 'backspace' ? 'minmax(4.5rem, 1.35fr)' : 'minmax(2.6rem, 1fr)'))
+    .map((key) => (key === 'enter' || key === 'backspace' ? 'minmax(0, 1.5fr)' : 'minmax(0, 1fr)'))
     .join(' ');
 }
 
@@ -137,6 +137,8 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
     if (gameOver || revealing) return;
     if (key !== 'enter') buzz(5);
     if (key === 'enter') {
+      // Ignore Enter on an empty row (e.g. a stray second press right after a guess)
+      if (currentInput.length === 0) return;
       submitGuess();
     } else if (key === '⌫' || key === 'backspace') {
       setCurrentInput(prev => prev.slice(0, -1));
@@ -228,7 +230,7 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
 
   const showResult = gameOver && !revealing;
   const keyboard = !showResult ? (
-    <div className={`w-full ${isMobile ? 'space-y-1.5' : 'max-w-[17rem] space-y-2'}`} onClick={(e) => e.stopPropagation()}>
+    <div className={`w-full ${isMobile ? 'space-y-1.5' : 'min-w-0 flex-1 max-w-[30rem] space-y-2'}`} onClick={(e) => e.stopPropagation()}>
       {KEYBOARD_ROWS.map((row, rowIndex) => (
         <div
           key={rowIndex}
@@ -321,7 +323,7 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
       <CardContent className={isMobile ? 'space-y-2 px-3 pb-3' : 'space-y-3'}>
         {/* Grid */}
         <div
-          className={`flex gap-4 ${isMobile ? 'flex-col items-start' : 'items-center justify-center'}`}
+          className={`flex gap-4 ${isMobile ? 'flex-col items-start' : 'items-center justify-start'}`}
           onClick={() => {
             if (!isMobile) {
               focusInput();
@@ -347,12 +349,6 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
                 onFocus={(e) => {
                   if (isMobile) {
                     e.target.blur();
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    submitGuess();
                   }
                 }}
                 className="sr-only"

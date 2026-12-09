@@ -1,5 +1,5 @@
 import { PlayerAvatar } from '@/components/PlayerAvatar';
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMe, ACTIONABLE } from "@/hooks/useMe";
 import { useQuery } from "@tanstack/react-query";
@@ -40,6 +40,18 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
   const avatars = useMemo(() => new Map(players.map((p) => [p.name, p.avatar as string | null])), [players]);
   const playerNames = useMemo(() => [...avatars.keys()], [avatars]);
   const colourOf = (n: string) => botColour(avatars.get(n), n);
+  // @-tagging while writing, like on the Play page: type "@na…" and pick the person
+  const inputRef = useRef<HTMLInputElement>(null);
+  const query = draft.match(/@([\p{L}\d'-]*)$/u)?.[1];
+  const suggestions = useMemo(() => {
+    if (query === undefined) return [];
+    const q = query.toLowerCase();
+    return players.filter((p) => p.name.toLowerCase().startsWith(q) && p.name.trim().toLowerCase() !== me?.trim().toLowerCase()).slice(0, 5);
+  }, [players, query, me]);
+  const insertMention = (name: string) => {
+    setDraft((d) => d.replace(/@([\p{L}\d'-]*)$/u, `@${name} `).slice(0, CHAT_MAX_LEN));
+    inputRef.current?.focus();
+  };
   const shown = messages.slice(-12);
   // Shared photos; on a laptop, click one to see it full screen
   const images = useChatImages();
@@ -80,7 +92,7 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
         {/* Nobody has written for a while: invite people in */}
         {shown.length === 0 && (
           <p className="mb-[clamp(2px,0.2vw,4px)] text-muted-foreground text-[clamp(12px,0.9vw,19px)]">
-            Quiet right now. Say hi from the Play page 👋
+            Quiet right now. Say hi 👋
           </p>
         )}
         {/* A quiet chat gets a nudge: a conversation starter that changes every half minute */}
@@ -134,6 +146,22 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
           </div>
         )}
       </div>
+      {/* Who you can tag: shows while you type "@…", click a name (or press Tab for the first) */}
+      {composing && me && suggestions.length > 0 && (
+        <div className="flex shrink-0 flex-wrap gap-[0.4em] text-[clamp(12px,0.85vw,18px)] animate-in fade-in duration-200" onClick={(e) => e.stopPropagation()}>
+          {suggestions.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              onClick={() => insertMention(p.name)}
+              className="inline-flex items-center gap-[0.35em] rounded-full bg-primary/10 py-[0.25em] pl-[0.3em] pr-[0.8em] font-medium hover:bg-primary/20"
+            >
+              <PlayerAvatar avatar={p.avatar as string | null} name={p.name} size="1.6em" still />
+              {p.name}
+            </button>
+          ))}
+        </div>
+      )}
       {composing && me && (
         <form
           className="flex shrink-0 gap-2 animate-in fade-in slide-in-from-bottom-1 duration-200"
@@ -147,14 +175,21 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
           }}
         >
           <input
+            ref={inputRef}
             autoFocus
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value.slice(0, CHAT_MAX_LEN));
               notify();
             }}
-            onKeyDown={(e) => e.key === "Escape" && setComposing(false)}
-            placeholder={`Message as ${me}…`}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setComposing(false);
+              if (e.key === "Tab" && suggestions.length > 0) {
+                e.preventDefault();
+                insertMention(suggestions[0].name);
+              }
+            }}
+            placeholder={`Message as ${me}… type @ to tag someone`}
             className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-2 text-[clamp(13px,0.95vw,19px)] outline-none focus:border-primary"
           />
           <button type="submit" disabled={!draft.trim()} className="shrink-0 rounded-lg bg-primary px-3 text-[clamp(13px,0.95vw,19px)] font-semibold text-primary-foreground disabled:opacity-40">
