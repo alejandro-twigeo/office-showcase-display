@@ -30,9 +30,24 @@ async function decode(file: File): Promise<CanvasImageSource & { width: number; 
   }
 }
 
+function readAsDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error("Couldn't read the image"));
+    r.readAsDataURL(file);
+  });
+}
+
 export async function shrinkPhoto(file: File): Promise<ChatPhoto> {
   if (!file.type.startsWith("image/")) throw new Error("That isn't a photo");
   const src = await decode(file);
+  // GIFs go as they are, so they keep moving (redrawing one would keep only its first frame)
+  if (file.type === "image/gif") {
+    const data = await readAsDataUrl(file);
+    if (data.length > LIMIT_CHARS) throw new Error("That GIF is too big to share (about 450 KB at most)");
+    return { data, width: src.width, height: src.height };
+  }
   let w = src.width;
   let h = src.height;
   for (let side = MAX_SIDE; side >= 480; side = Math.round(side * 0.75)) {
@@ -52,4 +67,40 @@ export async function shrinkPhoto(file: File): Promise<ChatPhoto> {
     }
   }
   throw new Error("That photo is too big to share");
+}
+
+/**
+ * What was pasted (⌘V / Ctrl+V) or dropped into the chat box: an image file, or the address of a GIF.
+ * Read straight away, inside the paste or drop event (the browser empties it right after).
+ * Browsers copy a GIF from a web page as a still PNG, but they also copy the page's <img>, so when
+ * that points at a GIF it's fetched as the real, moving GIF where the site allows it (Giphy and Tenor do).
+ */
+export function readPastedImage(data: DataTransfer | null): { file: File | null; gifUrl: string | null } {
+  if (!data) return { file: null, gifUrl: null };
+  let file: File | null = null;
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind === "file" && item.type.startsWith("image/")) {
+      file = item.getAsFile();
+      if (file?.type === "image/gif") break;
+    }
+  }
+  if (!file) file = Array.from(data.files ?? []).find((f) => f.type.startsWith("image/")) ?? null;
+  const html = data.getData("text/html") || "";
+  const src = html.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1] ?? null;
+  const gifUrl = src && file?.type !== "image/gif" && /^https?:\/\/\S+\.gif(\?|$)/i.test(src.replace(/&amp;/g, "&")) ? src.replace(/&amp;/g, "&") : null;
+  return { file, gifUrl };
+}
+
+/** The image to share from a paste or drop: the moving GIF when it can be fetched, otherwise the pasted file */
+export async function pastedImageFile({ file, gifUrl }: { file: File | null; gifUrl: string | null }): Promise<File | null> {
+  if (gifUrl) {
+    try {
+      const res = await fetch(gifUrl, { mode: "cors" });
+      const blob = res.ok ? await res.blob() : null;
+      if (blob && blob.type === "image/gif") return new File([blob], "pasted.gif", { type: "image/gif" });
+    } catch {
+      /* the site doesn't allow it: use the still image instead */
+    }
+  }
+  return file;
 }

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useChat, useChatTyping, chatAgo, CHAT_MAX_LEN, PHOTO_ONLY, type ChatMessage } from "@/hooks/useChat";
-import { shrinkPhoto, type ChatPhoto } from "@/lib/chatImage";
+import { shrinkPhoto, readPastedImage, pastedImageFile, type ChatPhoto } from "@/lib/chatImage";
+import { byName } from "@/lib/byName";
 import { CameraIcon } from "@/components/HandCameraIcon";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { TypingDots } from "@/components/TypingDots";
@@ -74,7 +75,7 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
   const suggestions = useMemo(() => {
     if (query === undefined) return [];
     const q = query.toLowerCase();
-    return players.filter((p) => p.name.toLowerCase().startsWith(q) && !isMe(p.name)).slice(0, 6);
+    return players.filter((p) => p.name.toLowerCase().startsWith(q) && !isMe(p.name)).sort(byName).slice(0, 6);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [players, query]);
   const insertMention = (name: string) => setDraft((d) => d.replace(/@([\p{L}\d'\-]*)$/u, `@${name} `).slice(0, CHAT_MAX_LEN));
@@ -272,7 +273,18 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
             )}
           </div>
         )}
-        <form onSubmit={send} className="flex gap-2">
+        <form
+          onSubmit={send}
+          className="flex gap-2"
+          // Drop a photo or GIF on the box to share it
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            const pasted = readPastedImage(e.dataTransfer);
+            if (!pasted.file && !pasted.gifUrl) return;
+            e.preventDefault();
+            pastedImageFile(pasted).then((f) => (f ? pickPhoto(f) : setError("Couldn't read that image")));
+          }}
+        >
           {/* Share a photo: it's shrunk on the phone, and it goes when the chat clears */}
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => pickPhoto(e.target.files?.[0])} />
           <Button
@@ -293,7 +305,14 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
               setError("");
               notify();
             }}
-            placeholder={photo ? "Add a caption…" : "Say something… type @ to tag someone"}
+            // Paste a photo or GIF (⌘V / Ctrl+V) to share it, like the camera button
+            onPaste={(e) => {
+              const pasted = readPastedImage(e.clipboardData);
+              if (!pasted.file && !pasted.gifUrl) return;
+              e.preventDefault();
+              pastedImageFile(pasted).then((f) => (f ? pickPhoto(f) : setError("Couldn't read that image")));
+            }}
+            placeholder={photo ? "Add a caption…" : "Say something… @ to tag, or paste a GIF"}
             className="h-10 text-sm"
             enterKeyHint="send"
           />

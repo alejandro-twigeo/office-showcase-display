@@ -1,4 +1,5 @@
 import { PlayerAvatar } from '@/components/PlayerAvatar';
+import { byName } from "@/lib/byName";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Swords, Check, X } from "lucide-react";
@@ -42,7 +43,7 @@ export function PlayHub({ playerName, roundId, onOpenGame }: PlayHubProps) {
     [a.events, a.today, playerName]
   );
   const inbox = a.challenges.filter((c) => c.to === playerName);
-  const others = [...a.players.values()].filter((p) => p.name !== playerName).sort((x, y) => x.name.localeCompare(y.name));
+  const others = [...a.players.values()].filter((p) => p.name !== playerName).sort(byName);
 
   const send = async () => {
     const mine = myToday.find((e) => e.game === game);

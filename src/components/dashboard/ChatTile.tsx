@@ -9,12 +9,14 @@ import { chatAgo, CHAT_MAX_LEN, PHOTO_ONLY, useChatImages, useChatTyping, type C
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { TypingDots } from "@/components/TypingDots";
 import { useNewsTopic } from "@/hooks/useNewsTopic";
-import { ArrowUpRight, Newspaper } from "lucide-react";
+import { ArrowUpRight, Loader2, Newspaper, X } from "lucide-react";
 import { PeaceIcon } from "@/components/HandIcons";
 import { MentionText } from "@/components/MentionText";
 import { starterAt } from "@/lib/chatStarters";
 import { ChatBubble, ChatSpeaker } from "@/components/ChatBubble";
 import { botColour } from "@/lib/botColour";
+import { byName } from "@/lib/byName";
+import { shrinkPhoto, readPastedImage, pastedImageFile, type ChatPhoto } from "@/lib/chatImage";
 
 /**
  * The office chat on the TV: like a chat app, newest at the bottom. When there are more
@@ -23,7 +25,18 @@ import { botColour } from "@/lib/botColour";
  * left; on a laptop where someone is logged in, their own messages move to the right, like any
  * chat app.
  */
-export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; now: number; onSend?: (body: string, me: string) => void }) {
+export function ChatTile({
+  messages,
+  now,
+  onSend,
+  onSendImage,
+}: {
+  messages: ChatMessage[];
+  now: number;
+  onSend?: (body: string, me: string) => void;
+  /** Share a pasted photo or GIF (with the text as its caption); rejects with a reason to show */
+  onSendImage?: (body: string, image: ChatPhoto) => Promise<unknown>;
+}) {
   // On a laptop: click the tile to write (or log in first)
   const navigate = useNavigate();
   const me = useMe();
@@ -46,8 +59,25 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
   const suggestions = useMemo(() => {
     if (query === undefined) return [];
     const q = query.toLowerCase();
-    return players.filter((p) => p.name.toLowerCase().startsWith(q) && p.name.trim().toLowerCase() !== me?.trim().toLowerCase()).slice(0, 5);
+    return players.filter((p) => p.name.toLowerCase().startsWith(q) && p.name.trim().toLowerCase() !== me?.trim().toLowerCase()).sort(byName).slice(0, 5);
   }, [players, query, me]);
+  // A photo or GIF pasted (or dropped) into the box: shown small above it until it's sent.
+  // Like every chat photo, it goes when the chat clears, so nothing is kept for later.
+  const [photo, setPhoto] = useState<ChatPhoto | null>(null);
+  const [photoNote, setPhotoNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const takeImage = (data: DataTransfer | null, e: { preventDefault: () => void }) => {
+    if (!onSendImage) return;
+    const pasted = readPastedImage(data);
+    if (!pasted.file && !pasted.gifUrl) return;
+    e.preventDefault();
+    setPhotoNote("");
+    setBusy(true);
+    pastedImageFile(pasted)
+      .then((f) => (f ? shrinkPhoto(f) : Promise.reject(new Error("Couldn't read that image"))))
+      .then(setPhoto, (err: Error) => setPhotoNote(err.message || "Couldn't read that image"))
+      .finally(() => setBusy(false));
+  };
   const insertMention = (name: string) => {
     setDraft((d) => d.replace(/@([\p{L}\d'-]*)$/u, `@${name} `).slice(0, CHAT_MAX_LEN));
     inputRef.current?.focus();
@@ -162,12 +192,52 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
           ))}
         </div>
       )}
+      {/* The pasted photo or GIF, about to be shared */}
+      {composing && me && (photo || busy || photoNote) && (
+        <div className="flex shrink-0 items-center gap-2 text-[clamp(12px,0.85vw,18px)] text-muted-foreground" onClick={(e) => e.stopPropagation()}>
+          {photo ? (
+            <img src={photo.data} alt="" className="h-[4.5em] w-auto max-w-[9em] rounded-lg object-cover shadow-sm" />
+          ) : busy ? (
+            <Loader2 className="h-[1.2em] w-[1.2em] animate-spin" />
+          ) : null}
+          <span className={photoNote ? "text-destructive" : ""}>{photoNote || (photo ? "Add a caption, or just send it" : "Getting it ready…")}</span>
+          {(photo || photoNote) && (
+            <button
+              type="button"
+              onClick={() => {
+                setPhoto(null);
+                setPhotoNote("");
+              }}
+              aria-label="Remove the image"
+              className="ml-auto rounded-full p-1 hover:bg-muted"
+            >
+              <X className="h-[1.1em] w-[1.1em]" />
+            </button>
+          )}
+        </div>
+      )}
       {composing && me && (
         <form
           className="flex shrink-0 gap-2 animate-in fade-in slide-in-from-bottom-1 duration-200"
           onClick={(e) => e.stopPropagation()}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => takeImage(e.dataTransfer, e)}
           onSubmit={(e) => {
             e.preventDefault();
+            if (busy) return;
+            if (photo && onSendImage) {
+              const caption = draft;
+              setBusy(true);
+              onSendImage(caption, photo)
+                .then(() => {
+                  setPhoto(null);
+                  setDraft("");
+                  stop();
+                })
+                .catch((err: { message?: string }) => setPhotoNote(err?.message || "Couldn't send. Try again."))
+                .finally(() => setBusy(false));
+              return;
+            }
             if (!draft.trim()) return;
             onSend?.(draft, me);
             stop();
@@ -189,10 +259,11 @@ export function ChatTile({ messages, now, onSend }: { messages: ChatMessage[]; n
                 insertMention(suggestions[0].name);
               }
             }}
-            placeholder={`Message as ${me}… type @ to tag someone`}
+            onPaste={(e) => takeImage(e.clipboardData, e)}
+            placeholder={photo ? "Add a caption…" : `Message as ${me}… @ to tag, or paste a GIF`}
             className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-2 text-[clamp(13px,0.95vw,19px)] outline-none focus:border-primary"
           />
-          <button type="submit" disabled={!draft.trim()} className="shrink-0 rounded-lg bg-primary px-3 text-[clamp(13px,0.95vw,19px)] font-semibold text-primary-foreground disabled:opacity-40">
+          <button type="submit" disabled={busy || (!draft.trim() && !photo)} className="shrink-0 rounded-lg bg-primary px-3 text-[clamp(13px,0.95vw,19px)] font-semibold text-primary-foreground disabled:opacity-40">
             Send
           </button>
         </form>

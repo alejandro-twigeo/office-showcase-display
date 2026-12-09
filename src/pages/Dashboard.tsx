@@ -107,11 +107,11 @@ function useNarrow() {
  * No music player here: a phone opening the TV page shouldn't start playing the office music.
  */
 function PhoneZones({ tvFeatureMode }: { tvFeatureMode: "polls" | "flow" }) {
-  const { messages: chat, now, post: postChat } = useChat();
+  const { messages: chat, now, post: postChat, postImage } = useChat();
   return (
     <div className="flex flex-col gap-3">
       <div className="h-[440px]">
-        <ChatTile messages={chat} now={now} onSend={(body, me) => postChat.mutate({ body, created_by: me })} />
+        <ChatTile messages={chat} now={now} onSend={(body, me) => postChat.mutate({ body, created_by: me })} onSendImage={(body, image) => postImage.mutateAsync({ body, image })} />
       </div>
       <div className="h-[320px]">
         <KudosTile />
@@ -150,7 +150,7 @@ function Zones({ desktop, tvFeatureMode }: { desktop: boolean; tvFeatureMode: "p
   // sized to its content: never stretched, never squeezed
   const fit = "shrink-0";
   // The chat always has its home at the bottom of This week (quiet or not), so nothing moves around
-  const { messages: chat, now, post: postChat } = useChat();
+  const { messages: chat, now, post: postChat, postImage } = useChat();
 
   // Phones get their own single column (see PhoneZones)
   const narrow = useNarrow();
@@ -200,7 +200,7 @@ function Zones({ desktop, tvFeatureMode }: { desktop: boolean; tvFeatureMode: "p
         )}
         {/* Office chat: always here, takes the rest of the column */}
         <div className={`${tile} flex-1`}>
-          <ChatTile messages={chat} now={now} onSend={(body, me) => postChat.mutate({ body, created_by: me })} />
+          <ChatTile messages={chat} now={now} onSend={(body, me) => postChat.mutate({ body, created_by: me })} onSendImage={(body, image) => postImage.mutateAsync({ body, image })} />
         </div>
       </div>
     </div>

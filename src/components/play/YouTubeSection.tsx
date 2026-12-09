@@ -1,4 +1,5 @@
 import { PlayerAvatar } from '@/components/PlayerAvatar';
+import { byName } from "@/lib/byName";
 import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -308,7 +309,7 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
               <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto animate-in fade-in slide-in-from-top-1 duration-200">
                 {people
                   .filter((p) => p.name !== playerName)
-                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .sort(byName)
                   .map((p) => (
                     <button
                       key={p.name}

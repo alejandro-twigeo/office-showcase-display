@@ -1,4 +1,5 @@
 import { PlayerAvatar } from '@/components/PlayerAvatar';
+import { byName } from "@/lib/byName";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -82,7 +83,7 @@ export function PositiveMessagesSection({ playerName }: Props) {
   const suggestions = useMemo(() => {
     if (query === undefined) return [];
     const q = query.toLowerCase();
-    return players.filter((p) => p.name.toLowerCase().startsWith(q) && p.name !== playerName).slice(0, 6);
+    return players.filter((p) => p.name.toLowerCase().startsWith(q) && p.name !== playerName).sort(byName).slice(0, 6);
   }, [players, query, playerName]);
 
   function insertMention(name: string) {
