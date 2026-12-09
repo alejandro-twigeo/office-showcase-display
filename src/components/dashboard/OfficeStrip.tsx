@@ -122,13 +122,21 @@ export function OfficeStrip() {
   const slots = useRef<Record<string, HTMLSpanElement | null>>({});
   const [spots, setSpots] = useState<Record<string, { x: number; y: number }>>({});
   const [animate, setAnimate] = useState(false); // no gliding in from the corner on first paint
+  const cards = useRef<Record<string, HTMLDivElement | null>>({});
+  // Where each card stands once any slide is over (left edge on screen), for the next reorder to slide from
+  const lastLeft = useRef<Record<string, number>>({});
   const measure = useCallback(() => {
     const box = wrap.current?.getBoundingClientRect();
     if (!box) return;
     const next: Record<string, { x: number; y: number }> = {};
     for (const o of ORDER) {
+      // A card may be mid-slide after a reorder: measure where it ends up, not where it is right now
+      const card = cards.current[o];
+      const t = card ? getComputedStyle(card).transform : "none";
+      const shift = t && t !== "none" ? new DOMMatrixReadOnly(t).m41 : 0;
+      if (card) lastLeft.current[o] = card.getBoundingClientRect().left - shift;
       const r = slots.current[o]?.getBoundingClientRect();
-      if (r) next[o] = { x: r.left + r.width / 2 - box.left, y: r.top - box.top };
+      if (r) next[o] = { x: r.left + r.width / 2 - box.left - shift, y: r.top - box.top };
     }
     setSpots(next);
   }, []);
@@ -153,49 +161,45 @@ export function OfficeStrip() {
   const pointsOf = (o: string) => a.officePoints.find((p) => p.office === o)?.points ?? 0;
   const shown = [...ORDER].sort((x, y) => pointsOf(y) - pointsOf(x) || ORDER.indexOf(x) - ORDER.indexOf(y));
   const orderKey = shown.join("|");
-  useLayoutEffect(measure, [rankKey, orderKey, measure]);
-
-  // When an office overtakes another, the cards slide to their new places together with the medals.
-  // Each card's last position is kept; after a reorder it starts from there and glides to where it is now.
-  const cards = useRef<Record<string, HTMLDivElement | null>>({});
-  const lastLeft = useRef<Record<string, number>>({});
-  const remember = useCallback(() => {
-    for (const o of ORDER) {
-      const el = cards.current[o];
-      if (el && !el.style.transform) lastLeft.current[o] = el.getBoundingClientRect().left;
-    }
-  }, []);
+  // When an office overtakes another, the cards slide to their new places together with the medals:
+  // each card starts where it stood and glides to its new place. (Runs before the medals are measured.)
+  const animateRef = useRef(false);
+  animateRef.current = animate;
   useLayoutEffect(() => {
-    const frames: number[] = [];
+    if (!animateRef.current) return;
+    const moved: HTMLDivElement[] = [];
     for (const o of ORDER) {
       const el = cards.current[o];
       const before = lastLeft.current[o];
-      if (!el || before === undefined || !animate) continue;
+      if (!el || before === undefined) continue;
       const dx = before - el.getBoundingClientRect().left;
       if (Math.abs(dx) < 1) continue;
       el.style.transition = "none";
       el.style.transform = `translateX(${dx}px)`;
-      frames.push(
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            el.style.transition = MEDAL_MOVE;
-            el.style.transform = "";
-          })
-        )
-      );
+      moved.push(el);
     }
-    const t = setTimeout(remember, 1000);
-    if (!frames.length) remember();
+    if (!moved.length) return;
+    const frame = requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        for (const el of moved) {
+          el.style.transition = MEDAL_MOVE;
+          el.style.transform = "";
+        }
+      })
+    );
+    // Put the medals exactly on the cards once the slide is over
+    const t = setTimeout(measure, 1000);
     return () => {
-      frames.forEach(cancelAnimationFrame);
+      cancelAnimationFrame(frame);
       clearTimeout(t);
+      // never leave a card stuck halfway
+      for (const el of moved) {
+        el.style.transition = "";
+        el.style.transform = "";
+      }
     };
-  }, [orderKey, animate, remember]);
-  // The window can change size between reorders: keep the remembered places up to date
-  useEffect(() => {
-    window.addEventListener("resize", remember);
-    return () => window.removeEventListener("resize", remember);
-  }, [remember]);
+  }, [orderKey, measure]);
+  useLayoutEffect(measure, [rankKey, orderKey, measure]);
 
   return (
     <div ref={wrap} className="relative flex min-w-0 items-stretch justify-center gap-[clamp(8px,0.7vw,14px)]">
