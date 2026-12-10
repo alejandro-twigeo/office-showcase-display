@@ -209,9 +209,13 @@ export function ThisOrThatGame({ playerName, roundId }: ThisOrThatGameProps) {
           .from('daily_thisorthat')
           .select('questions');
 
-        const { data: cached } = (roundId
+        let { data: cached, error: cacheError } = (roundId
           ? await cacheQuery.eq('round_id', roundId).maybeSingle()
-          : await cacheQuery.eq('run_date', today).maybeSingle()) as { data: { questions: unknown } | null };
+          : await cacheQuery.eq('run_date', today).maybeSingle()) as { data: { questions: unknown } | null; error: unknown };
+        // No round column in the database yet: today's set is saved by date instead
+        if (cacheError && roundId) {
+          ({ data: cached } = (await (supabase as any).from('daily_thisorthat').select('questions').eq('run_date', today).maybeSingle()) as { data: { questions: unknown } | null });
+        }
 
         if (cached?.questions && (cached.questions as unknown as any[]).length >= 5) {
           if (!cancelled) {

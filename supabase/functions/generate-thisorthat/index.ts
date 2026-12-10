@@ -26,9 +26,17 @@ Deno.serve(async (req) => {
       .from("daily_thisorthat")
       .select("questions");
 
-    const { data: existing } = roundId
+    // If the database has no round_id column yet (migration 0012), the round lookup errors:
+    // then work by date instead, so a fresh set is still made every day (not the 10 fallback questions)
+    let byRound = !!roundId;
+    let { data: existing, error: existingErr } = roundId
       ? await existingQuery.eq("round_id", roundId).maybeSingle()
       : await existingQuery.eq("run_date", today).maybeSingle();
+    if (existingErr && roundId) {
+      console.warn("Round lookup failed, using the date instead:", existingErr.message);
+      byRound = false;
+      ({ data: existing } = await supabase.from("daily_thisorthat").select("questions").eq("run_date", today).maybeSingle());
+    }
 
     if (existing?.questions && (existing.questions as any[]).length >= 5) {
       return new Response(JSON.stringify({ questions: existing.questions, cached: true }), {
@@ -41,7 +49,7 @@ Deno.serve(async (req) => {
       .from("daily_thisorthat")
       .select("questions, run_date, created_at")
       .order("created_at", { ascending: false })
-      .limit(7);
+      .limit(21);
 
     const recentPrompts: string[] = [];
     if (recentRows) {
@@ -145,18 +153,18 @@ Deno.serve(async (req) => {
     }
 
     // Upsert into DB
+    // Saved so everyone gets the same set; a failed save still returns the new questions
     const { error: upsertErr } = await supabase
       .from("daily_thisorthat")
       .upsert(
-        roundId
+        byRound
           ? { run_date: today, round_id: roundId, questions }
           : { run_date: today, questions },
-        { onConflict: roundId ? "round_id" : "run_date" }
+        { onConflict: byRound ? "round_id" : "run_date" }
       );
 
     if (upsertErr) {
       console.error("Upsert error:", upsertErr);
-      throw upsertErr;
     }
 
     return new Response(JSON.stringify({ questions, cached: false }), {
