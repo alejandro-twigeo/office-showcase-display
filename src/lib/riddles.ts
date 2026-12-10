@@ -31,7 +31,7 @@ export const RIDDLES: Riddle[] = [
   { question: "What has a thumb and four fingers but isn't alive?", answers: ["glove", "mitten"], hint: "Cold hands" },
   { question: "What goes through cities and fields but never moves?", answers: ["road", "street", "highway"], hint: "You drive on it" },
   { question: "What has a bottom at the top?", answers: ["leg", "legs", "your legs"], hint: "Body part" },
-  { question: "What can you keep after giving it to someone?", answers: ["word", "your word", "promise"], hint: "A promise" },
+  { question: "What can you keep after giving it to someone?", answers: ["word", "your word", "promise"], hint: "Shake hands on it" },
   { question: "What kind of room has no doors or windows?", answers: ["mushroom"], hint: "It grows in the forest" },
   { question: "What has cities but no houses, forests but no trees, and water but no fish?", answers: ["map"], hint: "GeoGuessr players love it" },
   { question: "What gets bigger the more you take away from it?", answers: ["hole"], hint: "Dig" },
