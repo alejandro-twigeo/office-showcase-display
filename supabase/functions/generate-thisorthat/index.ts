@@ -70,75 +70,78 @@ Deno.serve(async (req) => {
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY not configured");
 
-    const aiResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "google/gemini-3-flash-preview",
-        messages: [
-          {
-            role: "system",
-            content: "You are a trivia question generator. Generate fun, interesting binary comparison questions where one answer is clearly factually correct. Every day must have COMPLETELY FRESH questions — never repeat topics, subjects, or comparisons from previous days. Be creative and surprising."
-          },
-          {
-            role: "user",
-            content: `Generate 5 unique "This or That" trivia questions for ${today}. Each question should ask the player to pick between two options where one is factually correct (e.g. "Which is bigger?", "Which came first?", "Which has more?"). Cover diverse categories — pick 5 DIFFERENT categories from: geography, science, history, nature, food, sport, tech, space, language, music, movies, art, architecture, economics, biology, chemistry, literature, mythology, math, transportation, fashion, medicine. Make sure the facts are accurate and verifiable. Be creative with the comparisons — avoid cliché geography/space comparisons.${avoidSection}`
-          }
-        ],
-        tools: [
-          {
-            type: "function",
-            function: {
-              name: "submit_questions",
-              description: "Submit 5 This or That trivia questions",
-              parameters: {
-                type: "object",
-                properties: {
-                  questions: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      properties: {
-                        prompt: { type: "string", description: "The comparison question, e.g. 'Which country has more people?'" },
-                        a: { type: "string", description: "Option A" },
-                        b: { type: "string", description: "Option B" },
-                        correct: { type: "string", enum: ["a", "b"], description: "Which option is correct" },
-                        category: { type: "string", description: "Category like Geography, Science, History, etc." }
+    // Try the main model first, then a backup. If generation fails, the game falls back to
+    // 10 fixed questions in the app, which is why the same ones kept showing up day after day.
+    const MODELS = ["google/gemini-3-flash-preview", "google/gemini-2.5-flash"];
+    let aiResponse: Response | null = null;
+    for (const model of MODELS) {
+      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${LOVABLE_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: "system",
+              content: "You are a trivia question generator. Generate fun, interesting binary comparison questions where one answer is clearly factually correct. Every day must have COMPLETELY FRESH questions — never repeat topics, subjects, or comparisons from previous days. Be creative and surprising."
+            },
+            {
+              role: "user",
+              content: `Generate 5 unique "This or That" trivia questions for ${today}. Each question should ask the player to pick between two options where one is factually correct (e.g. "Which is bigger?", "Which came first?", "Which has more?"). Cover diverse categories — pick 5 DIFFERENT categories from: geography, science, history, nature, food, sport, tech, space, language, music, movies, art, architecture, economics, biology, chemistry, literature, mythology, math, transportation, fashion, medicine. Make sure the facts are accurate and verifiable. Be creative with the comparisons — avoid cliché geography/space comparisons.${avoidSection}`
+            }
+          ],
+          tools: [
+            {
+              type: "function",
+              function: {
+                name: "submit_questions",
+                description: "Submit 5 This or That trivia questions",
+                parameters: {
+                  type: "object",
+                  properties: {
+                    questions: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          prompt: { type: "string", description: "The comparison question, e.g. 'Which country has more people?'" },
+                          a: { type: "string", description: "Option A" },
+                          b: { type: "string", description: "Option B" },
+                          correct: { type: "string", enum: ["a", "b"], description: "Which option is correct" },
+                          category: { type: "string", description: "Category like Geography, Science, History, etc." }
+                        },
+                        required: ["prompt", "a", "b", "correct", "category"],
+                        additionalProperties: false
                       },
-                      required: ["prompt", "a", "b", "correct", "category"],
-                      additionalProperties: false
-                    },
-                    minItems: 5,
-                    maxItems: 5
-                  }
-                },
-                required: ["questions"],
-                additionalProperties: false
+                      minItems: 5,
+                      maxItems: 5
+                    }
+                  },
+                  required: ["questions"],
+                  additionalProperties: false
+                }
               }
             }
-          }
-        ],
-        tool_choice: { type: "function", function: { name: "submit_questions" } },
-      }),
-    });
-
-    if (!aiResponse.ok) {
-      const errText = await aiResponse.text();
-      console.error("AI gateway error:", aiResponse.status, errText);
-      if (aiResponse.status === 429) {
-        return new Response(JSON.stringify({ error: "Rate limited, please try again later" }), {
-          status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      if (aiResponse.status === 402) {
+          ],
+          tool_choice: { type: "function", function: { name: "submit_questions" } },
+        }),
+      });
+      if (res.ok) { aiResponse = res; break; }
+      const errText = await res.text();
+      console.error(`AI gateway error with ${model}:`, res.status, errText);
+      if (res.status === 402) {
         return new Response(JSON.stringify({ error: "AI credits exhausted" }), {
           status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      throw new Error(`AI gateway error: ${aiResponse.status}`);
+      aiResponse = res;
+    }
+
+    if (!aiResponse || !aiResponse.ok) {
+      throw new Error(`AI gateway error: ${aiResponse?.status ?? "no response"}`);
     }
 
     const aiData = await aiResponse.json();

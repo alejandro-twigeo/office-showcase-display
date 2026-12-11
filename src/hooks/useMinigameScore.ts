@@ -212,6 +212,8 @@ export function useSubmitMinigameScore() {
       date?: string;
     }) => {
       const scoreDate = params.date ?? todayDate();
+      // One go per round: the first score saved stays. A second finish (slow save, retry,
+      // another tab) is ignored instead of overwriting it.
       const { error } = await supabase
         .from('minigame_scores' as any)
         .upsert({
@@ -222,8 +224,21 @@ export function useSubmitMinigameScore() {
           score: params.score,
           round_id: params.round_id ?? null,
           meta: params.meta ?? {},
-        } as any, { onConflict: 'game_id,round_id,player_name' });
+        } as any, { onConflict: 'game_id,round_id,player_name', ignoreDuplicates: true });
       if (error) throw error;
+
+      // Hand back the score that is actually stored, so the screen shows the kept one
+      if (params.round_id) {
+        const { data: stored } = await supabase
+          .from('minigame_scores' as any)
+          .select('*')
+          .eq('game_id', params.game_id)
+          .eq('round_id', params.round_id)
+          .eq('player_name', params.player_name)
+          .maybeSingle();
+        if (stored) return stored as unknown as MinigameScoreRow;
+      }
+
       return {
         id: `${params.game_id}-${params.player_name}-${params.round_id ?? 'no-round'}`,
         game_id: params.game_id,

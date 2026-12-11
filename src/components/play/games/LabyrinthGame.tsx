@@ -5,7 +5,7 @@ import { useDeviceId } from '@/hooks/useDeviceId';
 import { useMinigameTodayScore, useSubmitMinigameScore, todayDate, dateSeed, seededRandom } from '@/hooks/useMinigameScore';
 import { useMinigameSettings } from '@/hooks/useMinigameSettings';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { CheckCircle, Clock, RotateCcw, Undo2 } from 'lucide-react';
+import { CheckCircle, Clock } from 'lucide-react';
 import { GameCelebration } from '../GameCelebration';
 
 const GAME_ID = 'labyrinth';
@@ -378,26 +378,6 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     }
   }, [done, tryAddCell, checkWin, schedulePathRender]);
 
-  const undoLast = useCallback(() => {
-    const currentPath = pathRef.current;
-    if (currentPath.length > 1) {
-      schedulePathRender(currentPath.slice(0, -1));
-    } else if (currentPath.length === 1) {
-      schedulePathRender([]);
-    }
-  }, [schedulePathRender]);
-
-  const restartPuzzle = useCallback(() => {
-    schedulePathRender([]);
-    setStarted(false);
-    setDone(false);
-    setError(false);
-    isDragging.current = false;
-    activePointerIdRef.current = null;
-    lastPointerCellRef.current = null;
-    gridMetricsRef.current = null;
-  }, [schedulePathRender]);
-
   const trimPathToCell = useCallback((r: number, c: number, currentPath: [number, number][]) => {
     const existingIndex = currentPath.findIndex(([pr, pc]) => pr === r && pc === c);
     if (existingIndex === -1) return null;
@@ -598,24 +578,6 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
           <CardTitle className="text-lg">🌀 Zip</CardTitle>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={undoLast}
-              className="flex items-center gap-1 text-xs text-muted-foreground active:text-foreground transition-colors p-1.5 rounded-lg"
-              disabled={path.length === 0}
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-              Undo
-            </button>
-            <button
-              onClick={restartPuzzle}
-              className="flex items-center gap-1 text-xs text-muted-foreground active:text-foreground transition-colors p-1.5 rounded-lg"
-              disabled={path.length === 0}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Restart
-            </button>
-          </div>
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {formatTime(elapsed)}</span>
