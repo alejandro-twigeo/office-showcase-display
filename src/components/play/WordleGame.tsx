@@ -1,4 +1,5 @@
 import { useEffect, useCallback, useRef, useState } from 'react';
+import { ChallengeColleague } from './ChallengeColleague';
 import { buzz } from '@/lib/haptics';
 import { useWordle, type LetterStatus } from '@/hooks/useWordle';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -297,6 +298,7 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
               <p className="text-sm text-muted-foreground">The word was: <strong>{targetWord}</strong></p>
             </>
           )}
+          <div className="pt-3"><ChallengeColleague playerName={playerName} roundId={roundId} game="wordle" /></div>
         </CardContent>
       </Card>
     );
@@ -414,6 +416,7 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
                 <p className="text-sm text-muted-foreground">The word was: <strong className="text-foreground">{targetWord}</strong></p>
               </>
             )}
+            <div className="pt-3"><ChallengeColleague playerName={playerName} roundId={roundId} game="wordle" /></div>
           </div>
         )}
 

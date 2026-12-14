@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
+import { ChallengeColleague } from '../ChallengeColleague';
 import { buzz } from '@/lib/haptics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -200,6 +201,7 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
           <CheckCircle className="h-10 w-10 text-green-500 mx-auto" />
           <p className="font-medium">{todayScore.score} pts</p>
           <p className="text-xs text-muted-foreground">Completed in {formatTime((todayScore.meta as any)?.time_seconds ?? 0)}</p>
+          <div className="pt-3"><ChallengeColleague playerName={playerName} roundId={roundId} game="sudoku" /></div>
         </CardContent>
       </Card>
     );
@@ -295,6 +297,8 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
             )}
           </div>
         )}
+
+        {done && <div className="mt-4"><ChallengeColleague playerName={playerName} roundId={roundId} game="sudoku" /></div>}
       </CardContent>
     </Card>
   );

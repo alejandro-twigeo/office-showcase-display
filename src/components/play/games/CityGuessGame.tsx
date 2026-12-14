@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { ChallengeColleague } from '../ChallengeColleague';
 import { pinIcon } from '@/lib/mapPins';
 import { buzz } from '@/lib/haptics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -314,6 +315,7 @@ export function CityGuessGame({ playerName, roundId }: CityGuessGameProps) {
           <CheckCircle className="h-10 w-10 text-green-500 mx-auto" />
           <p className="font-medium">You scored {todayScore.score} pts today!</p>
           <p className="text-xs text-muted-foreground">City: {(todayScore.meta as any)?.city ?? 'Unknown'}</p>
+          <div className="pt-3"><ChallengeColleague playerName={playerName} roundId={roundId} game="city_guess" /></div>
         </CardContent>
       </Card>
     );
@@ -441,6 +443,8 @@ export function CityGuessGame({ playerName, roundId }: CityGuessGameProps) {
             ))}
           </div>
         )}
+
+        {hasCompletedLocalRound && <ChallengeColleague playerName={playerName} roundId={roundId} game="city_guess" />}
       </CardContent>
     </Card>
   );

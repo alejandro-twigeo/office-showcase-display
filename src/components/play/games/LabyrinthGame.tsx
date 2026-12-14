@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { ChallengeColleague } from '../ChallengeColleague';
 import { buzz } from '@/lib/haptics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useDeviceId } from '@/hooks/useDeviceId';
@@ -529,6 +530,7 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
           <p className="text-xs text-muted-foreground">
             {formatTime((todayScore.meta as any)?.time_seconds ?? 0)}
           </p>
+          <div className="pt-3"><ChallengeColleague playerName={playerName} roundId={roundId} game="labyrinth" /></div>
         </CardContent>
       </Card>
     );
@@ -691,6 +693,8 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
             )}
           </div>
         )}
+
+        {done && <div className="mt-4"><ChallengeColleague playerName={playerName} roundId={roundId} game="labyrinth" /></div>}
       </CardContent>
     </Card>
   );

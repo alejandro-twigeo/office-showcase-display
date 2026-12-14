@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { ChallengeColleague } from '../ChallengeColleague';
 import { buzz } from '@/lib/haptics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -315,6 +316,7 @@ export function ThisOrThatGame({ playerName, roundId }: ThisOrThatGameProps) {
           <CheckCircle className="h-10 w-10 text-green-500 mx-auto" />
           <p className="font-medium">You scored {score} pts today!</p>
           <p className="text-xs text-muted-foreground">{correct}/5 correct answers</p>
+          <div className="pt-3"><ChallengeColleague playerName={playerName} roundId={roundId} game="this_or_that" /></div>
         </CardContent>
       </Card>
     );

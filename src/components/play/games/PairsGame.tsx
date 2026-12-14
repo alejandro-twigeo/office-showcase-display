@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
+import { ChallengeColleague } from '../ChallengeColleague';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useDeviceId } from '@/hooks/useDeviceId';
 import { useMinigameTodayScore, useSubmitMinigameScore, todayDate, dateSeed, seededShuffle } from '@/hooks/useMinigameScore';
@@ -127,6 +128,7 @@ export function PairsGame({ playerName, roundId }: PairsGameProps) {
           <p className="text-xs text-muted-foreground">
             {(todayScore.meta as any)?.moves} moves · {formatTime((todayScore.meta as any)?.time_seconds ?? 0)}
           </p>
+          <div className="pt-3"><ChallengeColleague playerName={playerName} roundId={roundId} game="pairs" /></div>
         </CardContent>
       </Card>
     );
@@ -194,6 +196,8 @@ export function PairsGame({ playerName, roundId }: PairsGameProps) {
           </div>
         )}
       </CardContent>
+      {/* Below the board, so the "All pairs!" cover doesn't hide it */}
+      {done && <div className="px-3 pb-4"><ChallengeColleague playerName={playerName} roundId={roundId} game="pairs" /></div>}
     </Card>
   );
 }

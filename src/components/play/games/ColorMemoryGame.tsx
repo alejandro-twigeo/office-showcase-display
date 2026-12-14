@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChallengeColleague } from '../ChallengeColleague';
 import { Button } from '@/components/ui/button';
 import { getDeviceId, useDeviceId } from '@/hooks/useDeviceId';
 import {
@@ -724,6 +725,8 @@ export function ColorMemoryGame({ playerName, roundId }: ColorMemoryGameProps) {
                 </div>
               </>
             )}
+
+            <div className="mx-auto max-w-sm"><ChallengeColleague playerName={playerName} roundId={roundId} game="color_memory" /></div>
 
             {(showRankedSummaryOnly || lastScore != null) && (
               <Button className="w-full rounded-full" onClick={beginPractice}>
