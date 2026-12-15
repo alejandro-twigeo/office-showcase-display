@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { isFreshNews } from "@/lib/newsFreshness";
 
 export interface NewsTopic {
   headline: string;
@@ -23,9 +24,9 @@ export function useNewsTopic(): NewsTopic | null {
     refetchInterval: 30 * 60_000,
     queryFn: async () => {
       const { data } = await supabase.from("daily_news").select("items").order("run_date", { ascending: false }).limit(1).maybeSingle();
-      const list = Array.isArray(data?.items) ? (data.items as { headline?: string; url?: string }[]) : [];
+      const list = Array.isArray(data?.items) ? (data.items as { headline?: string; url?: string; date?: unknown }[]) : [];
       return list
-        .filter((i) => i.headline && i.url)
+        .filter((i) => i.headline && i.url && isFreshNews(i.date))
         .map((i) => {
           let source = "";
           try {
