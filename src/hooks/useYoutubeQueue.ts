@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 export type VideoStatus = "queued" | "playing" | "played";
 
@@ -75,6 +75,38 @@ export async function fetchYouTubePlaylist(
 
 export { fetchYouTubeMeta };
 
+/** queued_by on songs that YouTube Mix added (see supabase/functions/youtube-mix) */
+export const MIX_BY = "🎵 YouTube Mix";
+/** How many songs YouTube Mix keeps waiting in "Up next" */
+export const MIX_TARGET = 10;
+/** While "Up next" is short, ask again this often (the function itself allows one top-up a minute) */
+const MIX_RETRY_MS = 75_000;
+// Shared by every screen and component in this tab, so one tab asks once, not once per component
+let lastMixAsk: { seed: string; at: number } | null = null;
+
+/**
+ * Keeps "Up next" full: whenever a song is playing and fewer than 10 are waiting (one song left,
+ * or none), ask youtube-mix to top it up. Any screen showing the music does this (TV, Play), not
+ * only the TV, and it keeps asking while the queue is still short, so one failed try doesn't
+ * leave the room with a single song.
+ */
+function useMixTopUp(seed: string | undefined, waiting: number, ready: boolean) {
+  const [tick, setTick] = useState(0);
+  const short = ready && !!seed && waiting < MIX_TARGET;
+  useEffect(() => {
+    if (!short) return;
+    const t = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [short]);
+  useEffect(() => {
+    if (!short || !seed) return;
+    const now = Date.now();
+    if (lastMixAsk && lastMixAsk.seed === seed && now - lastMixAsk.at < MIX_RETRY_MS) return;
+    lastMixAsk = { seed, at: now };
+    supabase.functions.invoke("youtube-mix", { body: { seed } }).catch(() => {});
+  }, [short, seed, waiting, tick]);
+}
+
 export function useYoutubeQueue() {
   const queryClient = useQueryClient();
 
@@ -106,6 +138,8 @@ export function useYoutubeQueue() {
       return (data ?? []) as YouTubeVideo[];
     },
   });
+
+  useMixTopUp(currentVideo?.video_id, queue.length, !loadingCurrent && !loadingQueue);
 
   // Recent videos list used for both history and playlist suggestions.
   // Previously this only fetched "played" videos which meant newly-added

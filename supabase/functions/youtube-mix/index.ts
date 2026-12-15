@@ -101,10 +101,16 @@ Deno.serve(async (req) => {
     const avoid = new Set<string>([seed, ...rows.map((r) => r.video_id)]);
     // Seeds: the song playing now, then the last two songs people queued
     const peoplePicks = rows.filter((r) => r.queued_by !== MIX_BY).map((r) => r.video_id);
-    const seeds = Array.from(new Set([seed, ...peoplePicks])).slice(0, 3);
+    const allSeeds = Array.from(new Set([seed, ...peoplePicks]));
+    const seeds = allSeeds.slice(0, 3);
 
     // Take candidates from each seed's Mix in turn, so the picks blend the room's taste
-    const lists = await Promise.all(seeds.map(mixFor));
+    let lists = await Promise.all(seeds.map(mixFor));
+    // If YouTube gave nothing back for those (it sometimes answers a server with an empty page),
+    // try the next few songs people queued before giving up, so one song never stays alone
+    if (lists.every((l) => l.length === 0) && allSeeds.length > 3) {
+      lists = await Promise.all(allSeeds.slice(3, 8).map(mixFor));
+    }
     const candidates: string[] = [];
     const lengths = new Map<string, number>(); // seconds, so the music clock knows when each song ends
     for (let i = 0; candidates.length < need * 2 && lists.some((l) => i < l.length); i++) {

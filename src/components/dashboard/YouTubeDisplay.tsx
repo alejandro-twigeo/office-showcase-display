@@ -1,5 +1,5 @@
 import { Card } from "@/components/ui/card";
-import { useYoutubeQueue } from "@/hooks/useYoutubeQueue";
+import { useYoutubeQueue, MIX_BY } from "@/hooks/useYoutubeQueue";
 import { ListMusic, Volume2, SkipForward, Loader2, Pause, Play, Square, X } from "lucide-react";
 import partitureVideo from "@/assets/partiture.mp4";
 import { useEffect, useRef, useCallback, useState } from "react";
@@ -14,10 +14,6 @@ import { QueueStrip } from "./QueueStrip";
 import { NowPlayingIcon } from "./NowPlayingIcon";
 import { setMusicOn } from "@/lib/musicSession";
 
-/** queued_by on songs that YouTube Mix added (see supabase/functions/youtube-mix) */
-const MIX_BY = "🎵 YouTube Mix";
-/** How many songs YouTube Mix keeps waiting in "Up next" */
-const MIX_TARGET = 10;
 
 /* ── YouTube IFrame API bootstrap ───────────────────────────────────────── */
 
@@ -257,15 +253,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
   }, [queue]);
   useEffect(() => () => clearTimeout(spotlightTimerRef.current), []);
 
-  // Keep "Up next" at 10 songs with YouTube's own Mix: each time a song starts and fewer than 10 are
-  // waiting, a backend function tops it up (people's songs still play first, see youtube-mix)
-  const mixAskedFor = useRef<string | null>(null);
-  useEffect(() => {
-    const v = currentVideo?.video_id;
-    if (!v || queue.length >= MIX_TARGET || mixAskedFor.current === v) return;
-    mixAskedFor.current = v;
-    supabase.functions.invoke("youtube-mix", { body: { seed: v } }).catch(() => {});
-  }, [currentVideo?.video_id, queue.length]);
+  // "Up next" is kept at 10 songs with YouTube's own Mix by useYoutubeQueue (see useMixTopUp)
 
   // Next song: the TV isn't logged in, so it uses the database function made for exactly this.
   // Then it catches up with the clock and reads the queue again, so the next song loads even if the
