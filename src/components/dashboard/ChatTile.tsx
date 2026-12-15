@@ -16,7 +16,9 @@ import { starterAt } from "@/lib/chatStarters";
 import { ChatBubble, ChatSpeaker } from "@/components/ChatBubble";
 import { botColour } from "@/lib/botColour";
 import { byName } from "@/lib/byName";
-import { shrinkPhoto, readPastedImage, pastedImageFile, type ChatPhoto } from "@/lib/chatImage";
+import { shrinkPhoto, readPastedImage, pastedImageFile, readDroppedImage, droppedImageFile, looksLikeImageDrag, type ChatPhoto } from "@/lib/chatImage";
+import { ChatMessageActions, ChatDropHint } from "@/components/ChatMessageActions";
+import { useIsAdmin } from "@/hooks/usePlayer";
 
 /**
  * The office chat on the TV: like a chat app, newest at the bottom. When there are more
@@ -30,12 +32,18 @@ export function ChatTile({
   now,
   onSend,
   onSendImage,
+  onEdit,
+  onDelete,
 }: {
   messages: ChatMessage[];
   now: number;
   onSend?: (body: string, me: string) => void;
   /** Share a pasted photo or GIF (with the text as its caption); rejects with a reason to show */
   onSendImage?: (body: string, image: ChatPhoto) => Promise<unknown>;
+  /** Change the text of your own message; rejects with a reason to show */
+  onEdit?: (id: string, body: string) => Promise<unknown>;
+  /** Delete your own message (the admin can delete any) */
+  onDelete?: (id: string) => void;
 }) {
   // On a laptop: click the tile to write (or log in first)
   const navigate = useNavigate();
@@ -67,7 +75,7 @@ export function ChatTile({
   const [photoNote, setPhotoNote] = useState("");
   const [busy, setBusy] = useState(false);
   const takeImage = (data: DataTransfer | null, e: { preventDefault: () => void }) => {
-    if (!onSendImage) return;
+    if (!onSendImage || editing) return;
     const pasted = readPastedImage(data);
     if (!pasted.file && !pasted.gifUrl) return;
     e.preventDefault();
@@ -77,6 +85,57 @@ export function ChatTile({
       .then((f) => (f ? shrinkPhoto(f) : Promise.reject(new Error("Couldn't read that image"))))
       .then(setPhoto, (err: Error) => setPhotoNote(err.message || "Couldn't read that image"))
       .finally(() => setBusy(false));
+  };
+  // Drag an image anywhere on the tile (from your computer, a browser, Slack…) to share it
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const dropImage = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth.current = 0;
+    setDragging(false);
+    if (!onSendImage) return;
+    if (!me) return navigate("/play?tab=chat");
+    setComposing(true);
+    setEditing(null);
+    setPhotoNote("");
+    setBusy(true);
+    droppedImageFile(readDroppedImage(e.dataTransfer))
+      .then(shrinkPhoto)
+      .then(setPhoto, (err: Error) => setPhotoNote(err.message || "Couldn't read that image"))
+      .finally(() => setBusy(false));
+  };
+  const dragProps = {
+    onDragEnter: (e: React.DragEvent) => {
+      if (!looksLikeImageDrag(e)) return;
+      e.preventDefault();
+      dragDepth.current++;
+      setDragging(true);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (looksLikeImageDrag(e)) e.preventDefault();
+    },
+    onDragLeave: () => {
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
+    },
+    onDrop: dropImage,
+  };
+  // Editing one of your messages: its text goes in the box, Send saves it, Esc cancels
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const { data: isAdmin = false } = useIsAdmin();
+  const startEdit = (m: ChatMessage) => {
+    setEditing(m);
+    setPhoto(null);
+    setPhotoNote("");
+    setComposing(true);
+    setDraft(m.body === PHOTO_ONLY ? "" : m.body);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
+  const cancelEdit = () => {
+    setEditing(null);
+    setDraft("");
+    setPhotoNote("");
   };
   const insertMention = (name: string) => {
     setDraft((d) => d.replace(/@([\p{L}\d'-]*)$/u, `@${name} `).slice(0, CHAT_MAX_LEN));
@@ -93,7 +152,7 @@ export function ChatTile({
   const topic = useNewsTopic();
 
   return (
-    <Card onClick={open} className={`h-full min-h-0 flex flex-col overflow-hidden p-[clamp(11px,0.95vw,22px)] gap-[clamp(8px,0.7vw,14px)] ${composing ? "" : ACTIONABLE}`}>
+    <Card onClick={open} {...dragProps} className={`relative h-full min-h-0 flex flex-col overflow-hidden p-[clamp(11px,0.95vw,22px)] gap-[clamp(8px,0.7vw,14px)] ${composing ? "" : ACTIONABLE}`}>
       <span className="tile-label flex items-center gap-[0.4em]">
         <PeaceIcon className="h-[1.6em] w-[1.6em] text-primary" />
         Chat
@@ -137,7 +196,7 @@ export function ChatTile({
           const mine = isMe(m.created_by);
           return (
             <div key={m.id} className={`flex shrink-0 flex-col ${mine ? "items-end" : "items-start"} animate-in fade-in slide-in-from-bottom-1 duration-500 text-[clamp(13px,1vw,21px)] ${lastOfRun ? "mb-[0.35em]" : ""}`}>
-              <div className={`flex max-w-[94%] items-end gap-[0.55em] ${mine ? "flex-row-reverse" : ""}`}>
+              <div className={`group flex max-w-[94%] items-end gap-[0.55em] ${mine ? "flex-row-reverse" : ""}`}>
                 {/* The speaker sits under their last bubble of a run; earlier ones keep the space */}
                 <span className="flex w-[2.1em] shrink-0 justify-center">
                   {lastOfRun && (
@@ -161,10 +220,21 @@ export function ChatTile({
                   )}
                   {!(images.get(m.id) && m.body === PHOTO_ONLY) && <MentionText text={m.body} playerNames={playerNames} avatars={avatars} />}
                 </ChatBubble>
+                <ChatMessageActions
+                  canEdit={mine && !!onEdit}
+                  canDelete={(mine || (!!me && isAdmin)) && !!onDelete}
+                  onEdit={() => startEdit(m)}
+                  onDelete={() => {
+                    if (editing?.id === m.id) cancelEdit();
+                    onDelete?.(m.id);
+                  }}
+                  className="text-[0.95em]"
+                />
               </div>
               {lastOfRun && (
                 <span className={`mt-[0.3em] text-muted-foreground text-[0.72em] ${mine ? "pr-[2.65em]" : "pl-[2.65em]"}`}>
                   <span className="font-medium text-foreground/75">{mine ? "You" : m.created_by}</span> · {chatAgo(m.created_at, now)}
+                  {m.edited_at && " · edited"}
                 </span>
               )}
             </div>
@@ -192,8 +262,18 @@ export function ChatTile({
           ))}
         </div>
       )}
+      {/* Editing a message: what you're changing, and a way out */}
+      {composing && me && editing && (
+        <div className="flex shrink-0 items-center gap-2 text-[clamp(12px,0.85vw,18px)] text-muted-foreground" onClick={(e) => e.stopPropagation()}>
+          <span className="font-medium text-primary">Editing your message</span>
+          {photoNote && <span className="text-destructive">{photoNote}</span>}
+          <button type="button" onClick={cancelEdit} className="ml-auto rounded-full px-2 py-0.5 hover:bg-muted">
+            Cancel
+          </button>
+        </div>
+      )}
       {/* The pasted photo or GIF, about to be shared */}
-      {composing && me && (photo || busy || photoNote) && (
+      {composing && me && !editing && (photo || busy || photoNote) && (
         <div className="flex shrink-0 items-center gap-2 text-[clamp(12px,0.85vw,18px)] text-muted-foreground" onClick={(e) => e.stopPropagation()}>
           {photo ? (
             <img src={photo.data} alt="" className="h-[4.5em] w-auto max-w-[9em] rounded-lg object-cover shadow-sm" />
@@ -220,11 +300,24 @@ export function ChatTile({
         <form
           className="flex shrink-0 gap-2 animate-in fade-in slide-in-from-bottom-1 duration-200"
           onClick={(e) => e.stopPropagation()}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => takeImage(e.dataTransfer, e)}
           onSubmit={(e) => {
             e.preventDefault();
             if (busy) return;
+            if (editing) {
+              const hasPhoto = images.has(editing.id);
+              const body = draft.trim() || (hasPhoto ? PHOTO_ONLY : "");
+              if (!body) return setPhotoNote("Empty? Delete the message instead");
+              if (body === editing.body || !onEdit) return cancelEdit();
+              setBusy(true);
+              onEdit(editing.id, body)
+                .then(cancelEdit)
+                .catch((err: { message?: string }) => {
+                  const msg = err?.message ?? "";
+                  setPhotoNote(/edited_at|permission|policy|column/i.test(msg) ? "Editing needs the chat database update (migration 0013)" : msg || "Couldn't save. Try again.");
+                })
+                .finally(() => setBusy(false));
+              return;
+            }
             if (photo && onSendImage) {
               const caption = draft;
               setBusy(true);
@@ -253,21 +346,25 @@ export function ChatTile({
               notify();
             }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setComposing(false);
+              if (e.key === "Escape") {
+                if (editing) cancelEdit();
+                else setComposing(false);
+              }
               if (e.key === "Tab" && suggestions.length > 0) {
                 e.preventDefault();
                 insertMention(suggestions[0].name);
               }
             }}
             onPaste={(e) => takeImage(e.clipboardData, e)}
-            placeholder={photo ? "Add a caption…" : `Message as ${me}… @ to tag, or paste a GIF`}
+            placeholder={editing ? "Edit your message…" : photo ? "Add a caption…" : `Message as ${me}… @ to tag, or paste a GIF`}
             className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-2 text-[clamp(13px,0.95vw,19px)] outline-none focus:border-primary"
           />
           <button type="submit" disabled={busy || (!draft.trim() && !photo)} className="shrink-0 rounded-lg bg-primary px-3 text-[clamp(13px,0.95vw,19px)] font-semibold text-primary-foreground disabled:opacity-40">
-            Send
+            {editing ? "Save" : "Send"}
           </button>
         </form>
       )}
+      {dragging && <ChatDropHint />}
       {viewing && <ImageLightbox src={viewing} onClose={() => setViewing(null)} />}
     </Card>
   );

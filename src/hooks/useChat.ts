@@ -13,6 +13,8 @@ export interface ChatMessage {
   created_by: string;
   created_at: string;
   last_activity_at: string;
+  /** Set by the database when the text was changed after sending (migration 0013) */
+  edited_at?: string | null;
 }
 
 /** A photo shared in the chat, as a data URL (it lives and goes with its message) */
@@ -124,7 +126,16 @@ export function useChat() {
     onSuccess: invalidate,
   });
 
-  return { messages, images, isLoading, post, postImage, remove, now };
+  // Change the text of your own message (the database keeps others' messages as they are)
+  const edit = useMutation({
+    mutationFn: async (data: { id: string; body: string }) => {
+      const { error } = await chatTable().update({ body: data.body.trim().slice(0, CHAT_MAX_LEN) }).eq("id", data.id);
+      if (error) throw error;
+    },
+    onSuccess: invalidate,
+  });
+
+  return { messages, images, isLoading, post, postImage, remove, edit, now };
 }
 
 /**

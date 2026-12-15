@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useChat, useChatTyping, chatAgo, CHAT_MAX_LEN, PHOTO_ONLY, type ChatMessage } from "@/hooks/useChat";
-import { shrinkPhoto, readPastedImage, pastedImageFile, type ChatPhoto } from "@/lib/chatImage";
+import { shrinkPhoto, readPastedImage, pastedImageFile, readDroppedImage, droppedImageFile, looksLikeImageDrag, type ChatPhoto } from "@/lib/chatImage";
+import { ChatMessageActions, ChatDropHint } from "@/components/ChatMessageActions";
 import { byName } from "@/lib/byName";
 import { CameraIcon } from "@/components/HandCameraIcon";
 import { ImageLightbox } from "@/components/ImageLightbox";
@@ -30,7 +31,7 @@ const mentionQuery = (text: string) => text.match(/@([\p{L}\d'\-]*)$/u)?.[1];
  * write in stays at the bottom.
  */
 export function ChatSection({ playerName, fill = false }: { playerName: string; fill?: boolean }) {
-  const { messages, images, isLoading, post, postImage, remove, now } = useChat();
+  const { messages, images, isLoading, post, postImage, remove, edit, now } = useChat();
   const { typing, notify, stop } = useChatTyping(playerName);
   // Something to talk about: today's news, one headline at a time, with its link
   const topic = useNewsTopic();
@@ -68,7 +69,53 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
   };
   // A photo opened full screen
   const [viewing, setViewing] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  // Editing one of your messages: its text goes in the box, Send saves it
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const startEdit = (m: ChatMessage) => {
+    setEditing(m);
+    setPhoto(null);
+    setError("");
+    setDraft(m.body === PHOTO_ONLY ? "" : m.body);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
+  const cancelEdit = () => {
+    setEditing(null);
+    setDraft("");
+    setError("");
+  };
+  // Drag an image anywhere on the chat (from your computer, a browser, Slack…) to share it
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const dragProps = {
+    onDragEnter: (e: React.DragEvent) => {
+      if (!looksLikeImageDrag(e)) return;
+      e.preventDefault();
+      dragDepth.current++;
+      setDragging(true);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (looksLikeImageDrag(e)) e.preventDefault();
+    },
+    onDragLeave: () => {
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      if (editing) cancelEdit();
+      setError("");
+      setShrinking(true);
+      droppedImageFile(readDroppedImage(e.dataTransfer))
+        .then((f) => pickPhoto(f))
+        .catch((err: Error) => {
+          setShrinking(false);
+          setError(err.message || "Couldn't read that image");
+        });
+    },
+  };
 
   // @-tagging: suggest people while typing "@na…"
   const query = mentionQuery(draft);
@@ -94,6 +141,22 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
 
   const send = (e: React.FormEvent) => {
     e.preventDefault();
+    if (editing) {
+      const body = draft.trim() || (images.has(editing.id) ? PHOTO_ONLY : "");
+      if (!body) return setError("Empty? Delete the message instead");
+      if (body === editing.body) return cancelEdit();
+      edit.mutate(
+        { id: editing.id, body },
+        {
+          onSuccess: cancelEdit,
+          onError: (err) => {
+            const msg = (err as { message?: string })?.message ?? "";
+            setError(/edited_at|permission|policy|column/i.test(msg) ? "Editing needs the chat database update (migration 0013)" : msg || "Couldn't save. Try again.");
+          },
+        }
+      );
+      return;
+    }
     if (!draft.trim() && !photo) return;
     setError("");
     stop();
@@ -115,20 +178,10 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
     }
     post.mutate({ body: draft, created_by: playerName }, { onSuccess: () => setDraft(""), onError: () => setError("Couldn't send. Try again.") });
   };
-  const sending = post.isPending || postImage.isPending;
-
-  const askDelete = (m: ChatMessage) => {
-    if (confirmDelete !== m.id) {
-      setConfirmDelete(m.id);
-      window.setTimeout(() => setConfirmDelete((c) => (c === m.id ? null : c)), 3000);
-      return;
-    }
-    setConfirmDelete(null);
-    remove.mutate(m.id);
-  };
+  const sending = post.isPending || postImage.isPending || edit.isPending;
 
   return (
-    <Card className={`flex flex-col ${fill ? "h-full min-h-0" : ""}`}>
+    <Card {...dragProps} className={`relative flex flex-col ${fill ? "h-full min-h-0" : ""}`}>
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-base">
           <PeaceIcon className="h-5 w-5 text-primary" />
@@ -204,15 +257,21 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
                       )}
                       {!(images.get(m.id) && m.body === PHOTO_ONLY) && <MentionText text={m.body} playerNames={playerNames} avatars={avatars} />}
                     </ChatBubble>
-                    {(mine || isAdmin) && (
-                      <span className="self-center">
-                        <DeleteButton confirming={confirmDelete === m.id} onClick={() => askDelete(m)} />
-                      </span>
-                    )}
+                    <ChatMessageActions
+                      canEdit={mine}
+                      canDelete={mine || isAdmin}
+                      onEdit={() => startEdit(m)}
+                      onDelete={() => {
+                        if (editing?.id === m.id) cancelEdit();
+                        remove.mutate(m.id);
+                      }}
+                      className="text-sm"
+                    />
                   </div>
                   {lastOfRun && (
                     <span className={`mt-1 text-[11px] text-muted-foreground ${mine ? "pr-10" : "pl-10"}`}>
                       <span className="font-medium text-foreground/75">{mine ? "You" : m.created_by}</span> · {chatAgo(m.created_at, now)}
+                      {m.edited_at && " · edited"}
                     </span>
                   )}
                 </div>
@@ -255,6 +314,14 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
             ))}
           </div>
         )}
+        {editing && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-medium text-primary">Editing your message</span>
+            <button type="button" onClick={cancelEdit} className="ml-auto rounded-full px-2 py-0.5 text-muted-foreground hover:bg-muted">
+              Cancel
+            </button>
+          </div>
+        )}
         {/* The photo about to be shared, with a way to drop it */}
         {(photo || shrinking) && (
           <div className="flex items-center gap-2">
@@ -276,14 +343,6 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
         <form
           onSubmit={send}
           className="flex gap-2"
-          // Drop a photo or GIF on the box to share it
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            const pasted = readPastedImage(e.dataTransfer);
-            if (!pasted.file && !pasted.gifUrl) return;
-            e.preventDefault();
-            pastedImageFile(pasted).then((f) => (f ? pickPhoto(f) : setError("Couldn't read that image")));
-          }}
         >
           {/* Share a photo: it's shrunk on the phone, and it goes when the chat clears */}
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => pickPhoto(e.target.files?.[0])} />
@@ -299,6 +358,7 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
             <CameraIcon weight={3} className="h-6 w-6" />
           </Button>
           <Input
+            ref={inputRef}
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value.slice(0, CHAT_MAX_LEN));
@@ -306,13 +366,17 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
               notify();
             }}
             // Paste a photo or GIF (⌘V / Ctrl+V) to share it, like the camera button
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && editing) cancelEdit();
+            }}
             onPaste={(e) => {
+              if (editing) return;
               const pasted = readPastedImage(e.clipboardData);
               if (!pasted.file && !pasted.gifUrl) return;
               e.preventDefault();
               pastedImageFile(pasted).then((f) => (f ? pickPhoto(f) : setError("Couldn't read that image")));
             }}
-            placeholder={photo ? "Add a caption…" : "Say something… @ to tag, or paste a GIF"}
+            placeholder={editing ? "Edit your message…" : photo ? "Add a caption…" : "Say something… @ to tag, or paste a GIF"}
             className="h-10 text-sm"
             enterKeyHint="send"
           />
@@ -321,20 +385,9 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
           </Button>
         </form>
         {error && <p className="text-xs text-destructive">{error}</p>}
+        {dragging && <ChatDropHint />}
         {viewing && <ImageLightbox src={viewing} onClose={() => setViewing(null)} />}
       </CardContent>
     </Card>
-  );
-}
-
-function DeleteButton({ confirming, onClick }: { confirming: boolean; onClick: () => void }) {
-  return confirming ? (
-    <Button size="sm" variant="destructive" className="h-6 shrink-0 px-2 text-[11px]" onClick={onClick}>
-      Delete?
-    </Button>
-  ) : (
-    <button type="button" onClick={onClick} className="shrink-0 p-1 text-muted-foreground/60 hover:text-destructive" aria-label="Delete message">
-      <Trash2 className="h-3.5 w-3.5" />
-    </button>
   );
 }
