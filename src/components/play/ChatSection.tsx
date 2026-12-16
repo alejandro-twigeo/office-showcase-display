@@ -1,6 +1,7 @@
 import { PlayerAvatar } from '@/components/PlayerAvatar';
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useChatScroll } from "@/hooks/useChatScroll";
 import { supabase } from "@/integrations/supabase/client";
 import { useChat, useChatTyping, chatAgo, CHAT_MAX_LEN, PHOTO_ONLY, type ChatMessage } from "@/hooks/useChat";
 import { shrinkPhoto, readPastedImage, pastedImageFile, readDroppedImage, droppedImageFile, looksLikeImageDrag, type ChatPhoto } from "@/lib/chatImage";
@@ -132,12 +133,8 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
     const k = Math.floor(now / (5 * 60_000));
     return [0, 1, 2].map((i) => CHAT_STARTERS[(k * 3 + i) % CHAT_STARTERS.length]);
   }, [now]);
-  // Keep the newest message in view
-  const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, typing.length]);
+  // Newest message in view by default; once someone scrolls up to read the older ones, we leave them there
+  const { ref: listRef, onScroll } = useChatScroll<HTMLDivElement>();
 
   const send = (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,7 +213,7 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
             </div>
           </div>
         )}
-        <div ref={listRef} className={`${fill ? "!shrink min-h-0 flex-1" : "max-h-[55vh] min-h-[160px]"} space-y-2 overflow-y-auto overscroll-contain rounded-lg border bg-muted/20 p-3`}>
+        <div ref={listRef} onScroll={onScroll} className={`${fill ? "!shrink min-h-0 flex-1" : "max-h-[55vh] min-h-[160px]"} space-y-2 overflow-y-auto overscroll-contain rounded-lg border bg-muted/20 p-3`}>
           {isLoading ? (
             <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
           ) : messages.length === 0 ? (

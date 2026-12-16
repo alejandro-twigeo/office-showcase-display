@@ -19,6 +19,7 @@ import { byName } from "@/lib/byName";
 import { shrinkPhoto, readPastedImage, pastedImageFile, readDroppedImage, droppedImageFile, looksLikeImageDrag, type ChatPhoto } from "@/lib/chatImage";
 import { ChatMessageActions, ChatDropHint } from "@/components/ChatMessageActions";
 import { useIsAdmin } from "@/hooks/usePlayer";
+import { useChatScroll } from "@/hooks/useChatScroll";
 
 /**
  * The office chat on the TV: like a chat app, newest at the bottom. When there are more
@@ -141,7 +142,9 @@ export function ChatTile({
     setDraft((d) => d.replace(/@([\p{L}\d'-]*)$/u, `@${name} `).slice(0, CHAT_MAX_LEN));
     inputRef.current?.focus();
   };
-  const shown = messages.slice(-12);
+  const shown = messages.slice(-60);
+  // Newest message in view by default; scrolling up to read the older ones keeps you there
+  const { ref: listRef, onScroll } = useChatScroll<HTMLDivElement>();
   // Shared photos; on a laptop, click one to see it full screen
   const images = useChatImages();
   const [viewing, setViewing] = useState<string | null>(null);
@@ -177,7 +180,13 @@ export function ChatTile({
         </a>
       )}
       {/* Anchored to the bottom: the newest message is always in view */}
-      <div className="flex min-h-0 flex-1 flex-col justify-end gap-[clamp(4px,0.35vw,7px)] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_18%)]">
+      <div
+        ref={listRef}
+        onScroll={onScroll}
+        className="flex min-h-0 flex-1 flex-col gap-[clamp(4px,0.35vw,7px)] overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,transparent,black_18%)]"
+      >
+        {/* Pushes a short chat to the bottom without clipping the oldest messages when it overflows */}
+        <div className="min-h-0 flex-1" aria-hidden />
         {/* Nobody has written for a while: invite people in */}
         {shown.length === 0 && (
           <p className="mb-[clamp(2px,0.2vw,4px)] text-muted-foreground text-[clamp(12px,0.9vw,19px)]">

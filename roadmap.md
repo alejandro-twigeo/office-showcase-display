@@ -10,3 +10,8 @@
 
 - [x] Ingest only articles whose own published date is under 3 days old, and one item per link.
 - [ ] Re-run today's news batch with the new check — it will empty today's news until the feed supplies genuinely new articles.
+
+# Chat scrolling
+
+- [x] Make the chat scrollable and open it at the newest message, on the TV tile and on the Play page.
+- [ ] Find which list the user saw disappear on the TV page — the chat messages still render in every check so far.
