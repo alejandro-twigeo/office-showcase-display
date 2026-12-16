@@ -78,6 +78,13 @@
       "when": 1795960000000,
       "tag": "0010_10_chat_images",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797435442772,
+      "tag": "0011_13_chat_edit_exact",
+      "breakpoints": true
     }
   ]
 }
