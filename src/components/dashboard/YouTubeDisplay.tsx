@@ -625,8 +625,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
         )}
 
         {/* Big screens: up next as a row of thumbnails, with ⏸ ⏭ ⏹ ＋ at the end */}
-        {currentVideo && (
-          <div className="hidden lg:flex shrink-0 items-center gap-[clamp(6px,0.5vw,10px)]">
+          <div className="hidden lg:flex shrink-0 items-center gap-[clamp(6px,0.5vw,10px)]" role="region" aria-label="Up next music queue">
             <span className="shrink-0 text-muted-foreground text-[clamp(11px,0.8vw,16px)]">Up next</span>
             {queue.length === 0 ? (
               <span className="min-w-0 flex-1 truncate text-muted-foreground text-[clamp(11px,0.8vw,16px)]">Nothing queued yet</span>
@@ -647,7 +646,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
                 }
               />
             )}
-            {stopAsk ? (
+            {currentVideo && (stopAsk ? (
               // Stop: the music is already paused; clear the queue, or just keep it paused
               <div className="flex shrink-0 items-center gap-[clamp(4px,0.4vw,8px)] text-[clamp(11px,0.8vw,17px)] animate-in fade-in duration-150">
                 <span className="font-medium">Clear the queue too?</span>
@@ -714,9 +713,8 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
                   <QueueAdder variant="slot" me={me} onLogin={openMusic} onAdd={addSong} />
                 </div>
               </div>
-            )}
+            ))}
           </div>
-        )}
       </div>
       {/* Game how-to demos play here: the video keeps running (and sounding) underneath */}
       {gameSpotlight?.phase === "demo" && <GameDemoOverlay key={gameSpotlight.gameKey} gameKey={gameSpotlight.gameKey} />}

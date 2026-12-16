@@ -14,4 +14,4 @@
 # Chat scrolling
 
 - [x] Make the chat scrollable and open it at the newest message, on the TV tile and on the Play page.
-- [ ] Find which list the user saw disappear on the TV page — the chat messages still render in every check so far.
+- [x] Restore the music “Up next” queue area on the TV page, including its empty state when nothing is playing.
