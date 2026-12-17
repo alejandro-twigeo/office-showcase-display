@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { ChallengeColleague } from '../ChallengeColleague';
 import { buzz } from '@/lib/haptics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -187,6 +187,12 @@ interface GridMetrics {
   cellH: number;
 }
 
+/** Board units: each cell is S×S in the SVG, whatever its size on screen */
+const S = 100;
+const ctr = (v: number) => v * S + S / 2;
+
+type Blocked = { msg: string; wall?: string } | null;
+
 export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
   const isMobile = useIsMobile();
   const deviceId = useDeviceId();
@@ -198,23 +204,31 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     const seed = dateSeed(roundId ?? todayDate());
     return generateZipPuzzle(seededRandom(seed + 4));
   }, [roundId]);
+  const maxCheckpoint = useMemo(() => Math.max(...puzzle.checkpoints.flat()), [puzzle]);
 
   const [path, setPath] = useState<[number, number][]>([]);
   const [started, setStarted] = useState(false);
   const [done, setDone] = useState(false);
-  const [error, setError] = useState(false);
+  const [blocked, setBlocked] = useState<Blocked>(null);
   // Start, pause when you leave, resume where you were. The clock only counts time with the board open.
   const attempt = useMinigameAttempt<{ path?: [number, number][] }>(GAME_ID, playerName, roundId, deviceId);
   const elapsed = attempt.elapsedSec;
   const covered = !done && attempt.status !== 'running';
   const gridRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<number | null>(null);
+  const lineFrameRef = useRef<number | null>(null);
   const isDragging = useRef(false);
   const pathRef = useRef<[number, number][]>([]);
   const pendingPathRef = useRef<[number, number][]>([]);
   const gridMetricsRef = useRef<GridMetrics | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const lastPointerCellRef = useRef<[number, number] | null>(null);
+  /** Where the finger is, in board units, so the line's end can follow it between cells */
+  const pointerRef = useRef<[number, number] | null>(null);
+  const lineRef = useRef<SVGPolylineElement>(null);
+  const headRef = useRef<SVGCircleElement>(null);
+  const doneRef = useRef(false);
+  const blockedTimer = useRef<number>();
   const [pulseCp, setPulseCp] = useState(0);
   const [finalScore, setFinalScore] = useState<number | null>(null);
   const prevLenRef = useRef(0);
@@ -222,6 +236,9 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
   useEffect(() => {
     pathRef.current = path;
   }, [path]);
+  useEffect(() => {
+    doneRef.current = done;
+  }, [done]);
 
   // Coming back to a game you started: put your line back where you left it
   useEffect(() => {
@@ -256,29 +273,20 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     }
   }, [path, puzzle]);
 
-  // Blocked move: shake the board (the class comes and goes with `error`) and buzz
-  useEffect(() => {
-    if (error) buzz(40);
-  }, [error]);
-
   useEffect(() => {
     return () => {
-      if (frameRef.current != null) {
-        window.cancelAnimationFrame(frameRef.current);
-      }
+      if (frameRef.current != null) window.cancelAnimationFrame(frameRef.current);
+      if (lineFrameRef.current != null) window.cancelAnimationFrame(lineFrameRef.current);
+      window.clearTimeout(blockedTimer.current);
     };
   }, []);
 
-  const isAdjacent = useCallback((r1: number, c1: number, r2: number, c2: number) => {
-    return Math.abs(r1 - r2) + Math.abs(c1 - c2) === 1;
-  }, []);
-
-  const isWallBetween = useCallback((r1: number, c1: number, r2: number, c2: number) => {
-    return puzzle.walls.has(wallKey(r1, c1, r2, c2));
-  }, [puzzle]);
-
-  const isInPath = useCallback((r: number, c: number, currentPath: [number, number][]) => {
-    return currentPath.some(([pr, pc]) => pr === r && pc === c);
+  /** A blocked move says why (and a wall flashes red) instead of shaking the board */
+  const block = useCallback((msg: string, wall?: string) => {
+    buzz(40);
+    setBlocked({ msg, wall });
+    window.clearTimeout(blockedTimer.current);
+    blockedTimer.current = window.setTimeout(() => setBlocked(null), 1200);
   }, []);
 
   const getNextRequiredCheckpoint = useCallback((currentPath: [number, number][]) => {
@@ -292,6 +300,73 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     return nextCpValue;
   }, [puzzle]);
 
+  /** Why a step from one cell to its neighbour isn't allowed ('' when it is) */
+  const stepProblem = useCallback((r: number, c: number, nr: number, nc: number, currentPath: [number, number][]) => {
+    if (nr < 0 || nr >= puzzle.size || nc < 0 || nc >= puzzle.size) return 'edge';
+    if (puzzle.walls.has(wallKey(r, c, nr, nc))) return 'wall';
+    if (currentPath.some(([pr, pc]) => pr === nr && pc === nc)) return 'used';
+    const cp = puzzle.checkpoints[nr][nc];
+    if (cp > 0 && cp !== getNextRequiredCheckpoint(currentPath)) return 'order';
+    return '';
+  }, [puzzle, getNextRequiredCheckpoint]);
+
+  /**
+   * Draws the line straight on the SVG, without a React render, so it keeps up with the finger.
+   * The line runs through the centres of the cells you've drawn, and its end follows the pointer
+   * towards the next cell (or back), stopping short at walls, edges and used cells.
+   */
+  const drawLine = useCallback(() => {
+    lineFrameRef.current = null;
+    const line = lineRef.current;
+    const head = headRef.current;
+    if (!line || !head) return;
+    const p = pathRef.current;
+    const n = p.length;
+    if (!n) {
+      line.setAttribute('points', '');
+      head.setAttribute('visibility', 'hidden');
+      return;
+    }
+    const pts = p.map(([r, c]) => [ctr(c), ctr(r)] as [number, number]);
+    const [lr, lc] = p[n - 1];
+    const [lx, ly] = pts[n - 1];
+    let end: [number, number] = [lx, ly];
+    let goingBack = false;
+    const ptr = pointerRef.current;
+    if (ptr && isDragging.current && !doneRef.current) {
+      const dx = ptr[0] - lx;
+      const dy = ptr[1] - ly;
+      const horizontal = Math.abs(dx) >= Math.abs(dy);
+      const d = horizontal ? dx : dy;
+      const dir = Math.sign(d) || 1;
+      let reach = Math.min(Math.abs(d), S / 2);
+      const prev = n > 1 ? p[n - 2] : null;
+      goingBack = !!prev && (horizontal ? prev[0] === lr && prev[1] === lc + dir : prev[1] === lc && prev[0] === lr + dir);
+      if (!goingBack) {
+        const problem = stepProblem(lr, lc, horizontal ? lr : lr + dir, horizontal ? lc + dir : lc, p);
+        if (problem === 'edge' || problem === 'wall') reach = Math.min(reach, S / 2 - 10);
+        else if (problem) reach = Math.min(reach, S * 0.2);
+      }
+      end = horizontal ? [lx + dir * reach, ly] : [lx, ly + dir * reach];
+    }
+    const shown = goingBack ? [...pts.slice(0, n - 1), end] : [...pts, end];
+    line.setAttribute('points', shown.map(([x, y]) => `${x},${y}`).join(' '));
+    head.setAttribute('cx', String(end[0]));
+    head.setAttribute('cy', String(end[1]));
+    // No dot on top of a number when the line rests on one
+    const restingOnNumber = end[0] === lx && end[1] === ly && puzzle.checkpoints[lr][lc] > 0;
+    head.setAttribute('visibility', doneRef.current || restingOnNumber ? 'hidden' : 'visible');
+  }, [stepProblem, puzzle]);
+
+  const scheduleLine = useCallback(() => {
+    if (lineFrameRef.current == null) lineFrameRef.current = window.requestAnimationFrame(drawLine);
+  }, [drawLine]);
+
+  // Redraw after every committed change (new cell, undo, restore, finish)
+  useLayoutEffect(() => {
+    drawLine();
+  }, [path, done, covered, drawLine]);
+
   const tryAddCell = useCallback((r: number, c: number, currentPath: [number, number][]) => {
     if (done) return currentPath;
     const { size, checkpoints } = puzzle;
@@ -299,48 +374,39 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
 
     // If path is empty, must start at checkpoint 1
     if (currentPath.length === 0) {
-      // Find the cell with checkpoint 1
-      for (let cr = 0; cr < size; cr++) {
-        for (let cc = 0; cc < size; cc++) {
-          if (checkpoints[cr][cc] === 1 && cr === r && cc === c) {
-            if (!started) {
-              setStarted(true);
-            }
-            return [[r, c] as [number, number]];
-          }
-        }
+      if (checkpoints[r][c] === 1) {
+        if (!started) setStarted(true);
+        return [[r, c] as [number, number]];
       }
+      block('Start on 1');
       return currentPath;
     }
 
     // Already in path?
-    if (isInPath(r, c, currentPath)) return currentPath;
+    if (currentPath.some(([pr, pc]) => pr === r && pc === c)) return currentPath;
 
     const last = currentPath[currentPath.length - 1];
-    if (!isAdjacent(last[0], last[1], r, c)) return currentPath;
-    if (isWallBetween(last[0], last[1], r, c)) {
-      setError(true);
-      setTimeout(() => setError(false), 300);
+    if (Math.abs(last[0] - r) + Math.abs(last[1] - c) !== 1) return currentPath;
+    if (puzzle.walls.has(wallKey(last[0], last[1], r, c))) {
+      block('Wall: go around', wallKey(last[0], last[1], r, c));
       return currentPath;
     }
 
-    // Check if this cell has a checkpoint that shouldn't be visited yet
+    // A number can only be reached in order
     const nextCp = getNextRequiredCheckpoint(currentPath);
     const cellCp = checkpoints[r][c];
     if (cellCp > 0 && cellCp !== nextCp) {
-      // Skipping a checkpoint or visiting out of order
-      setError(true);
-      setTimeout(() => setError(false), 300);
+      block(`Hit ${nextCp} first`);
       return currentPath;
     }
 
     return [...currentPath, [r, c] as [number, number]];
-  }, [done, puzzle, started, isInPath, isAdjacent, isWallBetween, getNextRequiredCheckpoint]);
+  }, [done, puzzle, started, block, getNextRequiredCheckpoint]);
 
   const checkWin = useCallback(async (currentPath: [number, number][]) => {
     if (currentPath.length === puzzle.size * puzzle.size) {
-      // Verify all checkpoints are hit in order
       setDone(true);
+      doneRef.current = true;
       const time = attempt.finish();
       const score = Math.max(1, Math.round(settings.labyrinth_max_points / (1 + time / (settings.labyrinth_time_param * 2))));
       buzz([15, 50, 15, 50, 30]);
@@ -368,34 +434,10 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     });
   }, []);
 
-  const handleCellClick = useCallback((r: number, c: number) => {
-    if (done) return;
-    const currentPath = pathRef.current;
-    // If tapping the last cell in path, undo
-    if (currentPath.length > 0) {
-      const last = currentPath[currentPath.length - 1];
-      if (last[0] === r && last[1] === c && currentPath.length > 1) {
-        schedulePathRender(currentPath.slice(0, -1));
-        return;
-      }
-    }
-    const newPath = tryAddCell(r, c, currentPath);
-    if (newPath !== currentPath) {
-      schedulePathRender(newPath);
-      checkWin(newPath);
-    }
-  }, [done, tryAddCell, checkWin, schedulePathRender]);
-
   const trimPathToCell = useCallback((r: number, c: number, currentPath: [number, number][]) => {
     const existingIndex = currentPath.findIndex(([pr, pc]) => pr === r && pc === c);
     if (existingIndex === -1) return null;
     return currentPath.slice(0, existingIndex + 1);
-  }, []);
-
-  const isLastPathCell = useCallback((r: number, c: number, currentPath: [number, number][]) => {
-    if (currentPath.length === 0) return false;
-    const last = currentPath[currentPath.length - 1];
-    return last[0] === r && last[1] === c;
   }, []);
 
   const updateGridMetrics = useCallback(() => {
@@ -411,13 +453,16 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     return metrics;
   }, [puzzle.size]);
 
-  const getCellFromPoint = useCallback((clientX: number, clientY: number): [number, number] | null => {
-    const metrics = gridMetricsRef.current ?? updateGridMetrics();
-    if (!metrics) return null;
-    const c = Math.floor((clientX - metrics.left) / metrics.cellW);
-    const r = Math.floor((clientY - metrics.top) / metrics.cellH);
-    if (r < 0 || r >= puzzle.size || c < 0 || c >= puzzle.size) return null;
-    return [r, c];
+  /** Pointer position in board units, plus the cell it's in (null when off the board) */
+  const readPointer = useCallback((clientX: number, clientY: number) => {
+    const m = gridMetricsRef.current ?? updateGridMetrics();
+    if (!m) return null;
+    const x = ((clientX - m.left) / m.cellW) * S;
+    const y = ((clientY - m.top) / m.cellH) * S;
+    const c = Math.floor(x / S);
+    const r = Math.floor(y / S);
+    const cell: [number, number] | null = r >= 0 && r < puzzle.size && c >= 0 && c < puzzle.size ? [r, c] : null;
+    return { pos: [x, y] as [number, number], cell };
   }, [puzzle.size, updateGridMetrics]);
 
   const applyCellToPath = useCallback((r: number, c: number) => {
@@ -427,38 +472,17 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
       schedulePathRender(trimmedPath);
       return;
     }
-
-    if (isLastPathCell(r, c, currentPath)) return;
+    const last = currentPath[currentPath.length - 1];
+    if (last && last[0] === r && last[1] === c) return;
 
     const nextPath = tryAddCell(r, c, currentPath);
     if (nextPath !== currentPath) {
       schedulePathRender(nextPath);
       checkWin(nextPath);
     }
-  }, [trimPathToCell, schedulePathRender, isLastPathCell, tryAddCell, checkWin]);
+  }, [trimPathToCell, schedulePathRender, tryAddCell, checkWin]);
 
-  const interpolateCells = useCallback((from: [number, number], to: [number, number]) => {
-    const cells: [number, number][] = [];
-    let [r, c] = from;
-
-    while (r !== to[0] || c !== to[1]) {
-      const rowDelta = to[0] - r;
-      const colDelta = to[1] - c;
-
-      if (Math.abs(colDelta) > Math.abs(rowDelta)) {
-        c += Math.sign(colDelta);
-      } else if (rowDelta !== 0) {
-        r += Math.sign(rowDelta);
-      } else {
-        c += Math.sign(colDelta);
-      }
-
-      cells.push([r, c]);
-    }
-
-    return cells;
-  }, []);
-
+  /** Fast drags can skip cells: fill in the cells between, one step at a time */
   const processPointerCell = useCallback((cell: [number, number]) => {
     const previousCell = lastPointerCellRef.current;
     if (!previousCell) {
@@ -466,26 +490,30 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
       lastPointerCellRef.current = cell;
       return;
     }
-
     if (previousCell[0] === cell[0] && previousCell[1] === cell[1]) return;
-
-    for (const [r, c] of interpolateCells(previousCell, cell)) {
+    let [r, c] = previousCell;
+    while (r !== cell[0] || c !== cell[1]) {
+      const rowDelta = cell[0] - r;
+      const colDelta = cell[1] - c;
+      if (Math.abs(colDelta) > Math.abs(rowDelta)) c += Math.sign(colDelta);
+      else if (rowDelta !== 0) r += Math.sign(rowDelta);
+      else c += Math.sign(colDelta);
       applyCellToPath(r, c);
     }
-
     lastPointerCellRef.current = cell;
-  }, [applyCellToPath, interpolateCells]);
+  }, [applyCellToPath]);
 
   const stopDragging = useCallback((pointerId?: number) => {
     if (pointerId != null && activePointerIdRef.current != null && activePointerIdRef.current !== pointerId) {
       return;
     }
-
     isDragging.current = false;
     activePointerIdRef.current = null;
     lastPointerCellRef.current = null;
     gridMetricsRef.current = null;
-  }, []);
+    pointerRef.current = null;
+    scheduleLine(); // the loose end snaps back to the last cell
+  }, [scheduleLine]);
 
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (done || covered) return;
@@ -495,37 +523,27 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     activePointerIdRef.current = e.pointerId;
     lastPointerCellRef.current = null;
     e.currentTarget.setPointerCapture(e.pointerId);
-
-    const cell = getCellFromPoint(e.clientX, e.clientY);
-    if (cell) {
-      processPointerCell(cell);
-    }
-  }, [done, covered, updateGridMetrics, getCellFromPoint, processPointerCell]);
+    const p = readPointer(e.clientX, e.clientY);
+    if (!p) return;
+    pointerRef.current = p.pos;
+    if (p.cell) processPointerCell(p.cell);
+    scheduleLine();
+  }, [done, covered, updateGridMetrics, readPointer, processPointerCell, scheduleLine]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging.current || activePointerIdRef.current !== e.pointerId) return;
-    const cell = getCellFromPoint(e.clientX, e.clientY);
-    if (cell) {
-      processPointerCell(cell);
-    }
-  }, [getCellFromPoint, processPointerCell]);
+    const p = readPointer(e.clientX, e.clientY);
+    if (!p) return;
+    pointerRef.current = p.pos;
+    if (p.cell) processPointerCell(p.cell);
+    scheduleLine();
+  }, [readPointer, processPointerCell, scheduleLine]);
 
   const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     stopDragging(e.pointerId);
   }, [stopDragging]);
 
-  const handlePointerCancel = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    stopDragging(e.pointerId);
-  }, [stopDragging]);
-
   const formatTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-
-  // Build path index for quick lookup
-  const pathIndex = useMemo(() => {
-    const map = new Map<string, number>();
-    path.forEach(([r, c], i) => map.set(`${r}-${c}`, i));
-    return map;
-  }, [path]);
 
   if (todayScore && !done) {
     return (
@@ -543,161 +561,130 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     );
   }
 
-  // Cells fit inside the card on phones, counting the thin grid lines between them
-  const lines = `${puzzle.size + 1}px`;
+  // The board fits inside the card on phones and stays a comfortable size on laptops
   const cellSize = isMobile
-    ? `min(calc((100vw - 1.75rem - ${lines}) / ${puzzle.size}), calc((100vh - 13rem) / ${puzzle.size}), 5rem)`
-    : `min(calc((100vw - 3rem - ${lines}) / ${puzzle.size}), calc((100vh - 13rem) / ${puzzle.size}), 4rem)`;
-
-  // Determine path connection lines
-  const getPathConnections = (r: number, c: number) => {
-    const idx = pathIndex.get(`${r}-${c}`);
-    if (idx === undefined) return { top: false, bottom: false, left: false, right: false };
-    const connections = { top: false, bottom: false, left: false, right: false };
-    const check = (di: number, dr: number, dc: number, dir: 'top' | 'bottom' | 'left' | 'right') => {
-      const ni = idx + di;
-      if (ni >= 0 && ni < path.length) {
-        const [nr, nc] = path[ni];
-        if (nr === r + dr && nc === c + dc) connections[dir] = true;
-      }
-    };
-    check(-1, -1, 0, 'top'); check(1, -1, 0, 'top');
-    check(-1, 1, 0, 'bottom'); check(1, 1, 0, 'bottom');
-    check(-1, 0, -1, 'left'); check(1, 0, -1, 'left');
-    check(-1, 0, 1, 'right'); check(1, 0, 1, 'right');
-    return connections;
-  };
-
-  // Color gradient along path progress
-  const getPathColor = (idx: number) => {
-    if (done) return 'hsl(142, 62%, 48%)';
-    const t = path.length <= 1 ? 0 : idx / (path.length - 1);
-    // Orange → Coral → Pink gradient
-    const h = Math.round(25 - t * 30); // 25 (orange) → -5 (pink/rose)
-    const s = Math.round(85 + t * 10);
-    const l = Math.round(60 + t * 5);
-    return `hsl(${h < 0 ? h + 360 : h}, ${s}%, ${l}%)`;
-  };
-
-  const progress = path.length;
+    ? `min(calc((100vw - 1.75rem) / ${puzzle.size}), calc((100vh - 15rem) / ${puzzle.size}), 5rem)`
+    : `min(calc((100vw - 3rem) / ${puzzle.size}), calc((100vh - 15rem) / ${puzzle.size}), 4rem)`;
+  const W = S * puzzle.size;
+  const nextCp = getNextRequiredCheckpoint(path);
   const total = puzzle.size * puzzle.size;
+  const lineColor = done ? '#16a34a' : 'hsl(var(--primary))';
+
+  const walls = [...puzzle.walls].map((key) => {
+    const [[r1, c1], [r2, c2]] = key.split('-').map((s) => s.split(',').map(Number));
+    const sameRow = r1 === r2;
+    return sameRow
+      ? { key, x1: c2 * S, y1: r1 * S + 10, x2: c2 * S, y2: r1 * S + S - 10 }
+      : { key, x1: c1 * S + 10, y1: r2 * S, x2: c1 * S + S - 10, y2: r2 * S };
+  });
+
+  const checkpoints: { r: number; c: number; n: number }[] = [];
+  puzzle.checkpoints.forEach((row, r) => row.forEach((n, c) => n > 0 && checkpoints.push({ r, c, n })));
+  const nextAt = checkpoints.find((cp) => cp.n === nextCp);
 
   return (
     <Card className="transition-all">
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-lg">🌀 Zip</CardTitle>
-        </div>
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <CardTitle className="text-lg">🌀 Zip</CardTitle>
+        <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
           <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {formatTime(elapsed)}</span>
-          <span>{progress}/{total} cells</span>
+          <span className="ml-auto">{path.length}/{total} cells</span>
+        </div>
+        {/* What to do next, or why a move didn't work */}
+        <div className="flex h-7 items-center text-sm" aria-live="polite">
+          {done ? (
+            <span className="font-semibold text-green-600">Every cell!</span>
+          ) : blocked ? (
+            <span className="font-semibold text-destructive">{blocked.msg}</span>
+          ) : nextCp <= maxCheckpoint ? (
+            <span className="flex items-center gap-2">
+              Next
+              <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-foreground px-1.5 text-xs font-bold text-background">{nextCp}</span>
+            </span>
+          ) : (
+            <span className="text-muted-foreground">Fill the rest of the cells</span>
+          )}
         </div>
         <p className="text-xs text-muted-foreground">
-          Draw a path from ① through every cell. Tap or drag to draw.
+          Draw one line from 1 through every cell, passing the numbers in order. Drag back over your line to undo.
         </p>
       </CardHeader>
       <CardContent className={isMobile ? 'px-0' : 'px-4'}>
         <div className="flex flex-col items-center gap-3">
           <div className="relative">
-          <div
-            ref={gridRef}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerCancel}
-            className={`inline-grid gap-px rounded-2xl overflow-hidden touch-none w-fit select-none ${error ? 'wordle-shake' : ''} ${covered ? 'invisible' : ''}`}
-            style={{
-              gridTemplateColumns: `repeat(${puzzle.size}, ${cellSize})`,
-              // The 1px gaps between cells show this colour: thin lines that mark out the grid.
-              // Walls (where you can't cross) stay as the thick dark bars.
-              backgroundColor: 'hsl(var(--foreground) / 0.14)',
-              padding: '1px',
-              touchAction: 'none',
-            }}
-          >
-            {Array.from({ length: puzzle.size }, (_, ri) =>
-              Array.from({ length: puzzle.size }, (_, ci) => {
-                const cp = puzzle.checkpoints[ri][ci];
-                const pathIdx = pathIndex.get(`${ri}-${ci}`);
-                const isOnPath = pathIdx !== undefined;
-                const isHead = isOnPath && pathIdx === path.length - 1;
-                const conns = getPathConnections(ri, ci);
-                const cellColor = isOnPath ? getPathColor(pathIdx!) : undefined;
-
-                // Rounded corners: round outer corners of path ends/turns
-                const roundTL = isOnPath && !conns.top && !conns.left;
-                const roundTR = isOnPath && !conns.top && !conns.right;
-                const roundBL = isOnPath && !conns.bottom && !conns.left;
-                const roundBR = isOnPath && !conns.bottom && !conns.right;
-                const borderRadius = `${roundTL ? '40%' : '0'} ${roundTR ? '40%' : '0'} ${roundBR ? '40%' : '0'} ${roundBL ? '40%' : '0'}`;
-
-                return (
-                  <div
-                    key={`${ri}-${ci}`}
-                    style={{ width: cellSize, height: cellSize, position: 'relative', backgroundColor: 'hsl(var(--muted))' }}
-                    className="flex items-center justify-center cursor-pointer"
+            <div
+              ref={gridRef}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              className={`cursor-pointer select-none ${covered ? 'invisible' : ''}`}
+              style={{ width: `calc(${cellSize} * ${puzzle.size})`, height: `calc(${cellSize} * ${puzzle.size})`, touchAction: 'none' }}
+            >
+              <svg viewBox={`0 0 ${W} ${W}`} className="block h-full w-full" aria-label="Zip board">
+                {/* Cells */}
+                {Array.from({ length: puzzle.size * puzzle.size }, (_, i) => {
+                  const r = Math.floor(i / puzzle.size);
+                  const c = i % puzzle.size;
+                  return <rect key={i} x={c * S + 3} y={r * S + 3} width={S - 6} height={S - 6} rx={16} style={{ fill: 'hsl(var(--muted))' }} />;
+                })}
+                {/* Your line: drawn straight on the SVG while you drag (see drawLine) */}
+                <polyline
+                  ref={lineRef}
+                  fill="none"
+                  style={{ stroke: lineColor }}
+                  strokeWidth={S * 0.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                {/* Walls sit on the line between two cells */}
+                {walls.map((w) => (
+                  <line
+                    key={w.key}
+                    x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2}
+                    style={{ stroke: blocked?.wall === w.key ? 'hsl(var(--destructive))' : 'hsl(var(--foreground))' }}
+                    strokeWidth={blocked?.wall === w.key ? 12 : 9}
+                    strokeLinecap="round"
+                  />
+                ))}
+                {/* A ring on the number to reach next */}
+                {nextAt && !done && (
+                  <circle cx={ctr(nextAt.c)} cy={ctr(nextAt.r)} r={S * 0.37} fill="none" style={{ stroke: 'hsl(var(--primary))' }} strokeWidth={5} className="animate-pulse" />
+                )}
+                {/* Numbers */}
+                {checkpoints.map(({ r, c, n }) => (
+                  <g
+                    key={n}
+                    className={pulseCp === n ? 'pairs-pop' : ''}
+                    style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
                   >
-                    {/* Path fill with organic rounding */}
-                    {isOnPath && (
-                      <div
-                        className="absolute inset-[1px]"
-                        style={{
-                          backgroundColor: cellColor,
-                          borderRadius,
-                          transition: 'background-color 400ms ease',
-                        }}
-                      />
-                    )}
-                    {/* Connection fills to blend cells */}
-                    {isOnPath && conns.top && (
-                      <div className="absolute -top-[1px] left-[1px] right-[1px] h-[calc(50%+2px)]" style={{ backgroundColor: cellColor }} />
-                    )}
-                    {isOnPath && conns.bottom && (
-                      <div className="absolute -bottom-[1px] left-[1px] right-[1px] h-[calc(50%+2px)]" style={{ backgroundColor: cellColor }} />
-                    )}
-                    {isOnPath && conns.left && (
-                      <div className="absolute top-[1px] -left-[1px] bottom-[1px] w-[calc(50%+2px)]" style={{ backgroundColor: cellColor }} />
-                    )}
-                    {isOnPath && conns.right && (
-                      <div className="absolute top-[1px] -right-[1px] bottom-[1px] w-[calc(50%+2px)]" style={{ backgroundColor: cellColor }} />
-                    )}
-
-                    {/* Wall indicators */}
-                    {puzzle.walls.has(wallKey(ri, ci, ri, ci + 1)) && ci < puzzle.size - 1 && (
-                      <div className="absolute right-0 top-[10%] bottom-[10%] w-[3px] bg-foreground/70 rounded-full z-20" />
-                    )}
-                    {puzzle.walls.has(wallKey(ri, ci, ri + 1, ci)) && ri < puzzle.size - 1 && (
-                      <div className="absolute bottom-0 left-[10%] right-[10%] h-[3px] bg-foreground/70 rounded-full z-20" />
-                    )}
-
-                    {/* Checkpoint badge */}
-                    {cp > 0 && (
-                      <span className={`relative z-10 font-bold text-sm rounded-full w-7 h-7 flex items-center justify-center shadow-sm transition-colors
-                        ${isOnPath ? (done ? 'bg-white text-green-600' : 'bg-white text-primary') : 'bg-white/90 text-primary/70 border border-primary/20'}
-                        ${pulseCp === cp ? 'pairs-pop' : ''}
-                      `}>
-                        {cp}
-                      </span>
-                    )}
-
-                    {/* Head dot */}
-                    {isHead && cp === 0 && (
-                      <span className="relative z-10 w-3.5 h-3.5 rounded-full bg-white shadow-sm zip-head" />
-                    )}
-                  </div>
-                );
-              })
+                    <circle cx={ctr(c)} cy={ctr(r)} r={S * 0.28} style={{ fill: 'hsl(var(--foreground))' }} />
+                    <text
+                      x={ctr(c)}
+                      y={ctr(r)}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize={S * 0.32}
+                      fontWeight={700}
+                      style={{ fill: 'hsl(var(--background))' }}
+                    >
+                      {n}
+                    </text>
+                  </g>
+                ))}
+                {/* The end of your line */}
+                <circle ref={headRef} r={S * 0.13} fill="white" visibility="hidden" />
+              </svg>
+            </div>
+            {covered && (
+              <ReadyCover
+                status={attempt.status}
+                rules="Draw one line from 1 through every cell, passing the numbers in order. Drag back over your line to undo."
+                elapsedSec={elapsed}
+                onStart={attempt.start}
+                onResume={attempt.resume}
+              />
             )}
-          </div>
-          {covered && (
-            <ReadyCover
-              status={attempt.status}
-              rules="Draw one line from ① through every cell, passing the numbers in order. Drag back over your line to undo."
-              elapsedSec={elapsed}
-              onStart={attempt.start}
-              onResume={attempt.resume}
-            />
-          )}
           </div>
         </div>
 
