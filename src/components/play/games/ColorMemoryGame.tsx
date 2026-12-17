@@ -658,6 +658,13 @@ export function ColorMemoryGame({ playerName, roundId }: ColorMemoryGameProps) {
   return (
     <section className="space-y-5">
       <div className="rounded-[2rem] border bg-card p-5 shadow-sm sm:p-6">
+        {/* Only after "Continue in practice": make clear these rounds don't count */}
+        {isPracticeMode && (phase === 'memorize' || phase === 'reconstruct') && (
+          <div className="mx-auto mb-4 max-w-[66rem] rounded-[1.25rem] bg-primary/10 px-4 py-3 text-sm">
+            <p className="font-semibold text-primary">Practice round</p>
+            <p className="text-foreground/80">Only your first score counts. Practice as much as you like: practice rounds don't go on the leaderboard.</p>
+          </div>
+        )}
         {(phase === 'memorize' || phase === 'reconstruct') && (
           <div className="mx-auto grid max-w-[66rem] items-start gap-4 lg:grid-cols-[minmax(0,52rem)_auto]">
             <Board

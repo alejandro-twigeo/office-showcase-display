@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useDeviceId } from '@/hooks/useDeviceId';
 import { useMinigameTodayScore, useSubmitMinigameScore, todayDate, dateSeed, seededRandom } from '@/hooks/useMinigameScore';
 import { useMinigameSettings } from '@/hooks/useMinigameSettings';
+import { useMinigameAttempt } from '@/hooks/useMinigameAttempt';
 import { supabase } from '@/integrations/supabase/client';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { CheckCircle, X, Loader2 } from 'lucide-react';
@@ -23,7 +24,6 @@ interface Question {
 type AnswerChoice = 'a' | 'b';
 
 const ANSWER_ANIMATION_MS = 420;
-const RESULT_DISPLAY_MS = 1080;
 const GOO_PARTICLES = [
   { x: '-16%', y: '8%', dx: '170%', dy: '38%', size: '15%', delay: 0, color: '#fdba74' },
   { x: '-14%', y: '34%', dx: '160%', dy: '18%', size: '13%', delay: 70, color: '#fb923c' },
@@ -47,10 +47,10 @@ const FALLBACK_QUESTIONS: Question[] = [
   { prompt: 'Which country has more people?', a: 'Indonesia', b: 'Brazil', correct: 'a', category: 'Geography' },
   { prompt: 'Which planet is larger?', a: 'Neptune', b: 'Uranus', correct: 'a', category: 'Space' },
   { prompt: 'Which city is further north?', a: 'London', b: 'Berlin', correct: 'a', category: 'Geography' },
-  { prompt: 'Which river is longer?', a: 'Nile', b: 'Amazon', correct: 'a', category: 'Geography' },
+  { prompt: 'Which river is longer?', a: 'Danube', b: 'Rhine', correct: 'a', category: 'Geography' },
   { prompt: 'Which animal lives longer on average?', a: 'Elephant', b: 'Horse', correct: 'a', category: 'Nature' },
   { prompt: 'Which ocean is deeper?', a: 'Pacific', b: 'Atlantic', correct: 'a', category: 'Geography' },
-  { prompt: 'Which was invented first?', a: 'Telephone', b: 'Light bulb', correct: 'a', category: 'History' },
+  { prompt: 'Which was invented first?', a: 'Telephone', b: 'Television', correct: 'a', category: 'History' },
   { prompt: 'Which building is taller?', a: 'Burj Khalifa', b: 'Shanghai Tower', correct: 'a', category: 'Architecture' },
   { prompt: 'Which language has more native speakers?', a: 'Spanish', b: 'English', correct: 'a', category: 'Language' },
   { prompt: 'Which country is larger by area?', a: 'Australia', b: 'India', correct: 'a', category: 'Geography' },
@@ -194,7 +194,9 @@ export function ThisOrThatGame({ playerName, roundId }: ThisOrThatGameProps) {
   const [loading, setLoading] = useState(true);
   const [currentQ, setCurrentQ] = useState(0);
   const [answers, setAnswers] = useState<{ choice: 'a' | 'b'; correct: boolean }[]>([]);
-  const [showResult, setShowResult] = useState<{ correct: boolean; correctAnswer: string } | null>(null);
+  const [showResult, setShowResult] = useState<{ correct: boolean; correctAnswer: string; choice: AnswerChoice } | null>(null);
+  // Answers are saved one by one, so leaving after question 3 and coming back carries on from question 4
+  const attempt = useMinigameAttempt<{ answers?: { choice: AnswerChoice; correct: boolean }[] }>(GAME_ID, playerName, roundId, deviceId);
   const [selectedChoice, setSelectedChoice] = useState<AnswerChoice | null>(null);
   const [done, setDone] = useState(false);
   const seedKey = roundId ?? todayDate();
@@ -275,34 +277,67 @@ export function ThisOrThatGame({ playerName, roundId }: ThisOrThatGameProps) {
     const newAnswers = [...answers, { choice, correct: isCorrect }];
     setSelectedChoice(choice);
 
+    // Saved straight away: this answer counts even if the page closes now
+    if (attempt.status === 'none') attempt.start();
+    attempt.saveProgress({ answers: newAnswers });
+
     buzz(6);
     window.setTimeout(() => {
       setAnswers(newAnswers);
-      setShowResult({ correct: isCorrect, correctAnswer });
+      setShowResult({ correct: isCorrect, correctAnswer, choice });
       buzz(isCorrect ? [10, 40, 14] : 60);
     }, ANSWER_ANIMATION_MS);
+  }, [questions, selectedChoice, showResult, currentQ, answers, attempt]);
 
-    window.setTimeout(async () => {
-      setShowResult(null);
-      setSelectedChoice(null);
-      if (newAnswers.length >= 5) {
-        const correctCount = newAnswers.filter(a => a.correct).length;
-        const totalScore = correctCount * settings.thisorthat_points_per_q;
+  const finish = useCallback(async (all: { correct: boolean }[]) => {
+    const correctCount = all.filter(a => a.correct).length;
+    const totalScore = correctCount * settings.thisorthat_points_per_q;
+    attempt.finish();
+    await submitScore.mutateAsync({
+      game_id: GAME_ID,
+      player_name: playerName,
+      device_id: deviceId,
+      score: totalScore,
+      round_id: roundId,
+      meta: { correct: correctCount, total: 5 },
+    });
+    setDone(true);
+  }, [attempt, settings, submitScore, playerName, deviceId, roundId]);
 
-        await submitScore.mutateAsync({
-          game_id: GAME_ID,
-          player_name: playerName,
-          device_id: deviceId,
-          score: totalScore,
-          round_id: roundId,
-          meta: { correct: correctCount, total: 5 },
-        });
-        setDone(true);
-      } else {
-        setCurrentQ(currentQ + 1);
+  /** Next question when the player is ready, instead of moving on by itself */
+  const goNext = useCallback(() => {
+    if (!showResult) return;
+    setShowResult(null);
+    setSelectedChoice(null);
+    if (answers.length >= 5) finish(answers);
+    else setCurrentQ(answers.length);
+  }, [showResult, answers, finish]);
+
+  // Coming back after answering some: carry on from the next question
+  useEffect(() => {
+    const saved = attempt.savedProgress?.answers;
+    if (!questions || todayScore || !Array.isArray(saved) || !saved.length) return;
+    setAnswers(saved);
+    if (saved.length >= 5) finish(saved);
+    else setCurrentQ(saved.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt.savedProgress, questions]);
+
+  // Laptops: ← and → to answer, Enter for the next question
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (showResult && e.key === 'Enter') {
+        e.preventDefault();
+        goNext();
+      } else if (!showResult && !selectedChoice && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        handleAnswer(e.key === 'ArrowLeft' ? 'a' : 'b');
       }
-    }, ANSWER_ANIMATION_MS + RESULT_DISPLAY_MS);
-  }, [questions, selectedChoice, showResult, currentQ, answers, settings, submitScore, playerName, deviceId, roundId]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showResult, selectedChoice, goNext, handleAnswer]);
 
   if (todayScore || done) {
     const score = todayScore?.score ?? 0;
@@ -365,16 +400,38 @@ export function ThisOrThatGame({ playerName, roundId }: ThisOrThatGameProps) {
         <p className={isMobile ? 'text-lg font-semibold text-center py-2 leading-snug' : 'text-base font-semibold text-center py-2 leading-snug'}>{q.prompt}</p>
 
         {showResult ? (
-          <div className={`text-center py-4 rounded-lg border-2 animate-in zoom-in-95 fade-in duration-300 ${showResult.correct ? 'border-green-500 bg-green-500/10' : 'border-destructive bg-destructive/10 wordle-shake'}`}>
-            {showResult.correct ? (
-              <CheckCircle className="h-8 w-8 text-green-500 mx-auto mb-1" />
-            ) : (
-              <X className="h-8 w-8 text-destructive mx-auto mb-1" />
-            )}
-            <p className="text-sm font-medium">{showResult.correct ? 'Correct!' : 'Wrong!'}</p>
-            {!showResult.correct && (
-              <p className="text-xs text-muted-foreground mt-1">Answer: {showResult.correctAnswer}</p>
-            )}
+          // Both options stay: the right one in green, your pick in red if it was wrong
+          <div className="space-y-3 animate-in fade-in duration-300">
+            <div className={isMobile ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-3'}>
+              {(['a', 'b'] as const).map((k) => {
+                const isRight = q.correct === k;
+                const picked = showResult.choice === k;
+                return (
+                  <div
+                    key={k}
+                    className={[
+                      'flex flex-col items-center justify-center rounded-[1.4rem] border-2 px-4 text-center',
+                      isMobile ? 'h-24' : 'h-20',
+                      isRight ? 'border-green-600 bg-green-600/10' : picked ? 'border-destructive bg-destructive/10 wordle-shake' : 'border-border opacity-60',
+                    ].join(' ')}
+                  >
+                    <span className={`font-semibold ${isMobile ? 'text-lg' : 'text-base'}`}>{k === 'a' ? q.a : q.b}</span>
+                    <span className={`text-xs ${isRight ? 'text-green-700' : 'text-destructive'}`}>
+                      {isRight ? (picked ? 'Your pick · right' : 'Right answer') : picked ? 'Your pick' : ''}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <p className="flex items-center gap-1.5 text-sm font-medium">
+                {showResult.correct ? <CheckCircle className="h-4 w-4 text-green-600" /> : <X className="h-4 w-4 text-destructive" />}
+                {showResult.correct ? 'Correct!' : 'Not this time'}
+              </p>
+              <Button className="rounded-full px-5" onClick={goNext} autoFocus>
+                {answers.length >= 5 ? 'See your score' : 'Next question'}
+              </Button>
+            </div>
           </div>
         ) : (
           <div className={isMobile ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-3'}>

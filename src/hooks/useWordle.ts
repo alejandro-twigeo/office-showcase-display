@@ -6,6 +6,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { getWordForRound, isValidWord } from '@/lib/wordlist';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { calculateWordleScore } from './useScoring';
+import { useMinigameAttempt } from './useMinigameAttempt';
 
 export type LetterStatus = 'correct' | 'present' | 'absent' | 'empty';
 
@@ -46,6 +47,9 @@ export function useWordle(playerName: string, roundIdOverride?: string) {
   const [gameOver, setGameOver] = useState(false);
   const [won, setWon] = useState(false);
   const [error, setError] = useState('');
+
+  // Guesses are saved as they're made, so leaving mid-game and coming back keeps them
+  const attempt = useMinigameAttempt<{ words?: string[] }>('wordle', playerName, roundId, deviceId);
 
   // Reset when round changes
   useEffect(() => {
@@ -88,6 +92,13 @@ export function useWordle(playerName: string, roundIdOverride?: string) {
     return statuses;
   }, [targetWord]);
 
+  // Coming back to a game you started: put your earlier guesses back on the board
+  useEffect(() => {
+    const words = attempt.savedProgress?.words;
+    if (existingScore || !Array.isArray(words) || !words.length) return;
+    setGuesses(words.slice(0, 6).map((w) => ({ word: w, statuses: evaluateGuess(w) })));
+  }, [attempt.savedProgress, existingScore, evaluateGuess]);
+
   const submitGuess = useCallback(async () => {
     setError('');
     const word = currentInput.toLowerCase();
@@ -106,6 +117,8 @@ export function useWordle(playerName: string, roundIdOverride?: string) {
     const newGuesses = [...guesses, { word, statuses }];
     setGuesses(newGuesses);
     setCurrentInput('');
+    if (attempt.status === 'none') await attempt.start();
+    attempt.saveProgress({ words: newGuesses.map((g) => g.word) });
 
     const solved = statuses.every(s => s === 'correct');
     const outOfAttempts = newGuesses.length >= 6;
@@ -129,7 +142,7 @@ export function useWordle(playerName: string, roundIdOverride?: string) {
         queryClient.invalidateQueries({ queryKey: ['wordle_leaderboard'] });
       }
     }
-  }, [currentInput, guesses, gameOver, evaluateGuess, roundId, deviceId, playerName, queryClient]);
+  }, [currentInput, guesses, gameOver, evaluateGuess, roundId, deviceId, playerName, queryClient, attempt]);
 
   const earnedPoints = won ? calculateWordleScore(guesses.length, settings) : 0;
   const existingEarnedPoints = existingScore?.solved

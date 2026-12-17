@@ -230,6 +230,11 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
   }
 
   const showResult = gameOver && !revealing;
+  // What this guess is worth, e.g. "Guess 3 of 6 · 40 pts"
+  const guessNo = Math.min(shownGuesses.length + 1, 6);
+  const stakes = gameOver
+    ? '5 letters'
+    : `Guess ${guessNo} of 6 · ${settings.wordle_attempt_points[Math.min(guessNo, settings.wordle_attempt_points.length) - 1] ?? 0} pts`;
   const keyboard = !showResult ? (
     <div className={`w-full ${isMobile ? 'space-y-1.5' : 'min-w-0 flex-1 max-w-[30rem] space-y-2'}`} onClick={(e) => e.stopPropagation()}>
       {KEYBOARD_ROWS.map((row, rowIndex) => (
@@ -241,6 +246,7 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
           {row.map((key) => {
             const isActionKey = key === 'enter' || key === 'backspace';
             const label = key === 'backspace' ? '⌫' : key === 'enter' ? (isMobile ? '↵' : 'Enter') : key.toUpperCase();
+            const coloured = !isActionKey && (keyboardStatus[key] === 'correct' || keyboardStatus[key] === 'present');
             return (
               <Button
                 key={key}
@@ -249,7 +255,8 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
                 size="sm"
                 className={[
                   isMobile ? 'h-11 rounded-lg border px-0 font-semibold uppercase transition-colors' : 'h-12 rounded-xl border px-0 font-semibold uppercase transition-colors',
-                  '!text-slate-900 active:!text-slate-900',
+                  // White letters on green and yellow keys, dark on the rest
+                  coloured ? '!text-white active:!text-white' : '!text-slate-900 active:!text-slate-900',
                   isActionKey ? 'text-[0.72rem]' : 'text-sm',
                   isActionKey ? getActionKeyClass(key) : getKeyboardKeyClass(keyboardStatus[key]),
                 ].join(' ')}
@@ -262,7 +269,7 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
               >
                 <span
                   className={[
-                    'text-slate-900',
+                    coloured ? 'text-white' : 'text-slate-900',
                     key === 'enter' && isMobile ? 'text-xl leading-none' : '',
                   ].join(' ')}
                 >
@@ -311,7 +318,7 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
         <CardHeader className="px-4 pb-1 pt-3">
           <CardTitle className="flex items-baseline gap-2 text-base">
             🟩 Wordle
-            <span className="text-xs font-normal text-muted-foreground">5 letters · up to {settings.wordle_attempt_points[0]} pts</span>
+            <span className="text-xs font-normal text-muted-foreground">{stakes}</span>
           </CardTitle>
         </CardHeader>
       ) : (
@@ -319,7 +326,7 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
           <CardTitle className="text-lg flex items-center gap-2">
             🟩 Wordle
           </CardTitle>
-          <p className="text-xs text-muted-foreground">Guess the 5-letter word. Up to {settings.wordle_attempt_points[0]} pts.</p>
+          <p className="text-xs text-muted-foreground">Guess the 5-letter word. {stakes}. You can type on your keyboard.</p>
         </CardHeader>
       )}
       <CardContent className={isMobile ? 'space-y-2 px-3 pb-3' : 'space-y-3'}>
@@ -357,6 +364,8 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
                 aria-label="Wordle input"
               />
             )}
+            {/* A rejected guess says why right above the board, where you're looking */}
+            {error && <p className={`text-center text-xs font-medium text-destructive ${gridWidthClass}`} role="alert">{error}</p>}
             <div className={`${gridWidthClass} [&>*:last-child]:mb-0`} style={mobileBoardStyle}>
               {gridRows.map((row, ri) => (
                 <div
@@ -396,8 +405,6 @@ export function WordleGame({ playerName, roundId }: WordleGameProps) {
           {!isMobile && keyboard}
         </div>
 
-        {/* Error */}
-        {error && <p className="text-xs text-destructive text-center">{error}</p>}
 
         {/* Game over state */}
         {showResult && (

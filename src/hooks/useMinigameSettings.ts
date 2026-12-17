@@ -1,7 +1,7 @@
 import { useScoring } from './useScoring';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
-import { SUDOKU_HINT_PENALTY_KEY } from './useGameIcons';
+import { SUDOKU_HINT_PENALTY_KEY, TEAM_RIDDLE_POINTS_KEY, TEAM_RIDDLE_GUESSES_KEY } from './useGameIcons';
 
 export interface MinigameSettings {
   city_guess_distance_param: number;
@@ -18,6 +18,10 @@ export interface MinigameSettings {
   labyrinth_max_points: number;
   labyrinth_time_param: number;
   labyrinth_reset_penalty: number;
+  /** Points for cracking the team riddle with 1, 2, 3… clues open */
+  team_riddle_points: number[];
+  /** Wrong team riddle guesses per person per day */
+  team_riddle_guesses_per_day: number;
 }
 
 const DEFAULTS: MinigameSettings = {
@@ -35,6 +39,8 @@ const DEFAULTS: MinigameSettings = {
   labyrinth_max_points: 100,
   labyrinth_time_param: 60,
   labyrinth_reset_penalty: 5,
+  team_riddle_points: [50, 40, 30, 20, 10],
+  team_riddle_guesses_per_day: 3,
 };
 
 export function useMinigameSettings(): MinigameSettings {
@@ -63,6 +69,10 @@ export function useMinigameSettings(): MinigameSettings {
         labyrinth_max_points: Number(r.labyrinth_max_points ?? DEFAULTS.labyrinth_max_points),
         labyrinth_time_param: Number(r.labyrinth_time_param ?? DEFAULTS.labyrinth_time_param),
         labyrinth_reset_penalty: Number(r.labyrinth_reset_penalty ?? DEFAULTS.labyrinth_reset_penalty),
+        team_riddle_points: Array.isArray(r.game_icons?.[TEAM_RIDDLE_POINTS_KEY])
+          ? (r.game_icons[TEAM_RIDDLE_POINTS_KEY] as unknown[]).map(Number).filter((n) => !isNaN(n))
+          : DEFAULTS.team_riddle_points,
+        team_riddle_guesses_per_day: Number(r.game_icons?.[TEAM_RIDDLE_GUESSES_KEY] ?? DEFAULTS.team_riddle_guesses_per_day),
       } as MinigameSettings;
     },
   });
