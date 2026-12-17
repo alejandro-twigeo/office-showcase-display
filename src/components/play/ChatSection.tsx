@@ -28,7 +28,7 @@ const mentionQuery = (text: string) => text.match(/@([\p{L}\d'\-]*)$/u)?.[1];
 
 /**
  * Office chat: one shared conversation, also on the TV. Newest at the bottom, scroll up for
- * the rest. Every message keeps the chat alive; it clears after 2 hours without messages.
+ * the rest. It lasts the whole office day (Stockholm morning to the end of the day in New York).
  * `fill`: the chat column on desktop, where the messages take all the height and the box to
  * write in stays at the bottom.
  */
@@ -201,7 +201,7 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
           <PeaceIcon className="h-5 w-5 text-primary" />
           Chat
         </CardTitle>
-        <p className="text-xs text-muted-foreground">Everyone at the office, and on the TV. It clears after 2 hours without messages.</p>
+        <p className="text-xs text-muted-foreground">Everyone at the office, and on the TV. It lasts the whole day and starts fresh each morning.</p>
       </CardHeader>
       <CardContent className={`space-y-3 ${fill ? "flex min-h-0 flex-1 flex-col [&>*]:shrink-0" : ""}`}>
         {topic && (
