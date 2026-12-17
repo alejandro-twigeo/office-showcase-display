@@ -12,12 +12,12 @@ const TEXT_INTROS: Record<string, { title: string; body: string; points: string[
   riddle: {
     title: 'Riddle of the day',
     body: 'Read the riddle and type your answer. Small typos and plurals are fine.',
-    points: ['3 tries: 30, 20 or 10 pts', 'A hint shows up after your first miss'],
+    points: ['3 tries: 30, 20 or 10 pts', 'Stuck? Show the hint for −10 pts'],
   },
   team_riddle: {
     title: 'Team riddle of the week',
     body: 'Who or what am I? One riddle for the whole week. Every game anyone in the office plays unlocks the next clue.',
-    points: ['Crack it for 25 pts', 'Keep the answer to yourself so others can crack it too'],
+    points: ['Fewer clues open, more points. A few guesses a day', 'Keep the answer to yourself so others can crack it too'],
   },
 };
 

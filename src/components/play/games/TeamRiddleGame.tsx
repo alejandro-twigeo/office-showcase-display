@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,9 +9,15 @@ import { useOfficeActivity, TEAM_RIDDLE_CLUE_AT, weekIndex } from '@/hooks/useOf
 import { teamRiddleForWeek, asRiddle } from '@/lib/teamRiddles';
 import { isRightAnswer } from '@/lib/riddles';
 import { buzz } from '@/lib/haptics';
+import { useMinigameSettings } from '@/hooks/useMinigameSettings';
+import { useMinigameAttempt } from '@/hooks/useMinigameAttempt';
+import { PlayerAvatar } from '@/components/PlayerAvatar';
 
 const GAME_ID = 'team_riddle';
-const POINTS = 25;
+/** Until the new rules start: flat points and unlimited guesses (so this week stays fair) */
+const OLD_POINTS = 25;
+/** From this Monday on: points drop as clues open, and a few guesses per day */
+const NEW_RULES_FROM = '2026-12-21';
 
 interface TeamRiddleGameProps {
   playerName: string;
@@ -23,9 +29,16 @@ export function TeamRiddleGame({ playerName, roundId }: TeamRiddleGameProps) {
   const a = useOfficeActivity();
   const deviceId = useDeviceId();
   const submit = useSubmitMinigameScore();
+  const settings = useMinigameSettings();
   const riddle = teamRiddleForWeek(weekIndex(a.today));
   const [guess, setGuess] = useState('');
   const [misses, setMisses] = useState<string[]>([]);
+  // Today's wrong guesses are saved, so reloading doesn't give fresh ones
+  const attempt = useMinigameAttempt<{ misses?: string[] }>(GAME_ID, playerName, roundId, deviceId);
+  useEffect(() => {
+    const saved = attempt.savedProgress?.misses;
+    if (Array.isArray(saved)) setMisses(saved);
+  }, [attempt.savedProgress]);
   const [shake, setShake] = useState(0);
   const [justSolved, setJustSolved] = useState(false);
 
@@ -34,9 +47,19 @@ export function TeamRiddleGame({ playerName, roundId }: TeamRiddleGameProps) {
   const unlocked = TEAM_RIDDLE_CLUE_AT.filter((n) => a.playsThisWeek >= n).length;
   const nextAt = TEAM_RIDDLE_CLUE_AT[unlocked];
 
+  const newRules = a.today >= NEW_RULES_FROM;
+  const ladder = settings.team_riddle_points;
+  const pointsNow = newRules ? ladder[Math.max(0, Math.min(unlocked, ladder.length) - 1)] ?? 0 : OLD_POINTS;
+  const pointsNext = newRules && nextAt !== undefined ? ladder[Math.min(unlocked + 1, ladder.length) - 1] : undefined;
+  const guessesPerDay = settings.team_riddle_guesses_per_day;
+  const guessesLeft = newRules ? Math.max(0, guessesPerDay - misses.length) : Infinity;
+  const outOfGuesses = newRules && guessesLeft <= 0;
+  // Solvers A to Z, with their avatars
+  const solversAZ = [...solvers].sort((x, y) => x.player.localeCompare(y.player));
+
   const onGuess = async () => {
     const g = guess.trim();
-    if (!g || iSolved) return;
+    if (!g || iSolved || outOfGuesses) return;
     if (isRightAnswer(g, asRiddle(riddle))) {
       setJustSolved(true);
       buzz([15, 50, 15, 50, 30]);
@@ -44,13 +67,16 @@ export function TeamRiddleGame({ playerName, roundId }: TeamRiddleGameProps) {
         game_id: GAME_ID,
         player_name: playerName,
         device_id: deviceId,
-        score: POINTS,
+        score: pointsNow,
         round_id: roundId,
         meta: { week: a.thisWeek, clues: unlocked },
       });
       return;
     }
-    setMisses((m) => [...m, g]);
+    const nextMisses = [...misses, g];
+    setMisses(nextMisses);
+    if (attempt.status === 'none') await attempt.start();
+    attempt.saveProgress({ misses: nextMisses });
     setGuess('');
     setShake((k) => k + 1);
     buzz(40);
@@ -63,6 +89,12 @@ export function TeamRiddleGame({ playerName, roundId }: TeamRiddleGameProps) {
         <p className="text-xs text-muted-foreground">
           Who or what am I? Every game anyone plays this week unlocks the next clue.
         </p>
+        {newRules && !iSolved && (
+          <p className="pt-1 text-sm">
+            <span className="rounded-full bg-primary/10 px-2.5 py-1 font-semibold text-primary">Solve now: {pointsNow} pts</span>
+            {pointsNext !== undefined && <span className="ml-2 text-xs text-muted-foreground">drops to {pointsNext} at clue {unlocked + 1}</span>}
+          </p>
+        )}
       </CardHeader>
       <CardContent className="space-y-4">
         <ol className="space-y-2">
@@ -112,12 +144,17 @@ export function TeamRiddleGame({ playerName, roundId }: TeamRiddleGameProps) {
             </p>
             <p className="text-sm">
               It&rsquo;s <strong className="capitalize">{riddle.answers[0]}</strong>
-              {justSolved && <span className="text-primary font-semibold"> · +{POINTS} pts</span>}
+              {justSolved && <span className="text-primary font-semibold"> · +{pointsNow} pts</span>}
             </p>
             <p className="text-xs text-muted-foreground">Keep it secret, so the others can crack it too.</p>
           </div>
         ) : (
           <>
+            {outOfGuesses ? (
+              <p className="rounded-xl bg-secondary/50 p-3 text-sm">
+                That's your {guessesPerDay} guesses for today. More clues may open by tomorrow, try again then.
+              </p>
+            ) : (
             <form
               key={shake}
               className={`flex gap-2 ${shake > 0 ? 'wordle-shake' : ''}`}
@@ -138,19 +175,34 @@ export function TeamRiddleGame({ playerName, roundId }: TeamRiddleGameProps) {
                 Guess
               </Button>
             </form>
+            )}
             {misses.length > 0 && (
               <p className="text-sm animate-in fade-in">
                 Not it. You tried: <span className="text-muted-foreground">{misses.join(', ')}</span>
               </p>
             )}
+            {newRules && !outOfGuesses && (
+              <p className="text-xs text-muted-foreground">{guessesLeft} {guessesLeft === 1 ? 'guess' : 'guesses'} left today</p>
+            )}
           </>
         )}
 
-        <p className="text-xs text-muted-foreground">
-          {solvers.length === 0
-            ? 'Nobody has cracked it yet this week.'
-            : `Cracked by ${solvers.map((s) => s.player).slice(0, 3).join(', ')}${solvers.length > 3 ? ` and ${solvers.length - 3} more` : ''}.`}
-        </p>
+        {solversAZ.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Nobody has cracked it yet this week.</p>
+        ) : (
+          <div className="flex items-center gap-2">
+            <div className="flex -space-x-1.5">
+              {solversAZ.slice(0, 8).map((s) => (
+                <span key={s.player} title={s.player} className="rounded-full ring-2 ring-card">
+                  <PlayerAvatar avatar={a.players.get(s.player)?.avatar} name={s.player} size="1.75rem" still />
+                </span>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {solversAZ.length} cracked it: {solversAZ.map((s) => s.player).join(', ')}
+            </p>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +10,8 @@ import {
   todayDate,
   dateSeed,
 } from '@/hooks/useMinigameScore';
+import { useMinigameAttempt } from '@/hooks/useMinigameAttempt';
+import { ChallengeColleague } from '../ChallengeColleague';
 import { RIDDLES, isRightAnswer } from '@/lib/riddles';
 import { buzz } from '@/lib/haptics';
 import { CheckCircle2, XCircle, Lightbulb } from 'lucide-react';
@@ -17,6 +19,9 @@ import { CheckCircle2, XCircle, Lightbulb } from 'lucide-react';
 const GAME_ID = 'riddle';
 const MAX_TRIES = 3;
 const POINTS_BY_TRY = [30, 20, 10];
+/** Asking for the hint costs this much (never below MIN_POINTS for a right answer) */
+const HINT_COST = 10;
+const MIN_POINTS = 5;
 
 interface RiddleGameProps {
   playerName: string;
@@ -63,6 +68,10 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
   const [result, setResult] = useState<'right' | 'wrong' | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
   const [points, setPoints] = useState(0);
+  const [hintUsed, setHintUsed] = useState(false);
+  const [confirmGiveUp, setConfirmGiveUp] = useState(false);
+  // Misses and the hint are saved as you go, so leaving and coming back doesn't give fresh tries
+  const attempt = useMinigameAttempt<{ misses?: string[]; hintUsed?: boolean }>(GAME_ID, playerName, roundId, deviceId);
 
   // One row per player (the best one), so retries elsewhere don't double count
   const tally = useMemo(() => {
@@ -76,7 +85,9 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
   }, [allScores]);
 
   const finish = async (right: boolean, tries: number) => {
-    const score = right ? POINTS_BY_TRY[tries - 1] ?? 10 : 0;
+    const base = POINTS_BY_TRY[tries - 1] ?? 10;
+    const score = right ? Math.max(MIN_POINTS, base - (hintUsed ? HINT_COST : 0)) : 0;
+    attempt.finish();
     setResult(right ? 'right' : 'wrong');
     setPoints(score);
     buzz(right ? [15, 50, 15, 50, 30] : 80);
@@ -86,7 +97,7 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
       device_id: deviceId,
       score,
       round_id: roundId,
-      meta: { correct: right, tries, riddle: riddleIndex },
+      meta: { correct: right, tries, riddle: riddleIndex, hint: hintUsed },
     });
   };
 
@@ -99,10 +110,27 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
     }
     const nextMisses = [...misses, g];
     setMisses(nextMisses);
+    if (attempt.status === 'none') attempt.start();
+    attempt.saveProgress({ misses: nextMisses, hintUsed });
     setGuess('');
     setShakeKey((k) => k + 1);
     buzz(40);
     if (nextMisses.length >= MAX_TRIES) finish(false, MAX_TRIES);
+  };
+
+  // Coming back after a miss: your tries and hint carry on
+  useEffect(() => {
+    const saved = attempt.savedProgress;
+    if (!saved || todayScore) return;
+    if (Array.isArray(saved.misses)) setMisses(saved.misses);
+    if (saved.hintUsed) setHintUsed(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt.savedProgress]);
+
+  const showHint = () => {
+    setHintUsed(true);
+    if (attempt.status === 'none') attempt.start();
+    attempt.saveProgress({ misses, hintUsed: true });
   };
 
   // Played earlier today (and not just now): summary with the answer and the office tally
@@ -122,6 +150,7 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
             {wasRight ? `You got it, +${todayScore.score} pts.` : 'This one beat you today. New riddle tomorrow.'}
           </p>
           <OfficeTally right={tally.right} wrong={tally.wrong} highlight={wasRight ? 'right' : 'wrong'} />
+          <ChallengeColleague playerName={playerName} roundId={roundId} game={GAME_ID} />
         </CardContent>
       </Card>
     );
@@ -134,7 +163,7 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
       <CardHeader className="pb-2">
         <CardTitle className="text-lg">🧩 Riddle of the day</CardTitle>
         <p className="text-xs text-muted-foreground">
-          {MAX_TRIES} tries. {POINTS_BY_TRY.join(' / ')} pts depending on the try.
+          {MAX_TRIES} tries. {POINTS_BY_TRY.join(' / ')} pts depending on the try{hintUsed ? `, −${HINT_COST} for the hint` : ''}.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -175,19 +204,35 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
                 ))}
                 <span className="ml-1">{triesLeft} {triesLeft === 1 ? 'try' : 'tries'} left</span>
               </span>
-              <button type="button" className="underline-offset-2 hover:underline" onClick={() => finish(false, misses.length)}>
-                Give up
-              </button>
             </div>
 
             {misses.length > 0 && (
-              <div className="space-y-2 animate-in fade-in slide-in-from-top-1 duration-300">
-                <p className="text-sm">
-                  Not quite. You tried: <span className="text-muted-foreground">{misses.join(', ')}</span>
-                </p>
-                <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                  <Lightbulb className="h-4 w-4 text-yellow-500" /> Hint: {riddle.hint}
-                </p>
+              <p className="text-sm animate-in fade-in slide-in-from-top-1 duration-300">
+                Not quite. You tried: <span className="text-muted-foreground">{misses.join(', ')}</span>
+              </p>
+            )}
+            {hintUsed && (
+              <p className="flex items-center gap-1.5 text-sm text-muted-foreground animate-in fade-in duration-300">
+                <Lightbulb className="h-4 w-4 text-yellow-500" /> Hint: {riddle.hint}
+              </p>
+            )}
+            {confirmGiveUp ? (
+              // One more tap, so a stray click doesn't end the round with 0 pts
+              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-secondary/50 p-3 text-sm animate-in fade-in duration-200">
+                <span className="mr-auto">Give up? You'll get 0 pts and see the answer.</span>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmGiveUp(false)}>Keep trying</Button>
+                <Button size="sm" variant="destructive" onClick={() => finish(false, misses.length)}>Give up</Button>
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                {!hintUsed && (
+                  <Button variant="outline" className="flex-1 rounded-full" onClick={showHint}>
+                    <Lightbulb className="mr-1.5 h-4 w-4" /> Show hint (−{HINT_COST} pts)
+                  </Button>
+                )}
+                <Button variant="outline" className="flex-1 rounded-full" onClick={() => setConfirmGiveUp(true)}>
+                  Give up
+                </Button>
               </div>
             )}
 
@@ -220,6 +265,7 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
               wrong={tally.wrong + (result === 'wrong' && !allScores.some((s) => s.player_name === playerName) ? 1 : 0)}
               highlight={result}
             />
+            <ChallengeColleague playerName={playerName} roundId={roundId} game={GAME_ID} />
           </div>
         )}
       </CardContent>
