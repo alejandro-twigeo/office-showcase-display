@@ -8,6 +8,8 @@ import { useMinigameSettings } from '@/hooks/useMinigameSettings';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { CheckCircle, Clock } from 'lucide-react';
 import { GameCelebration } from '../GameCelebration';
+import { ReadyCover } from '../ReadyCover';
+import { useMinigameAttempt } from '@/hooks/useMinigameAttempt';
 
 const GAME_ID = 'labyrinth';
 
@@ -199,11 +201,12 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
 
   const [path, setPath] = useState<[number, number][]>([]);
   const [started, setStarted] = useState(false);
-  const [startTime, setStartTime] = useState<number | null>(null);
-  const [elapsed, setElapsed] = useState(0);
   const [done, setDone] = useState(false);
   const [error, setError] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setInterval>>();
+  // Start, pause when you leave, resume where you were. The clock only counts time with the board open.
+  const attempt = useMinigameAttempt<{ path?: [number, number][] }>(GAME_ID, playerName, roundId, deviceId);
+  const elapsed = attempt.elapsedSec;
+  const covered = !done && attempt.status !== 'running';
   const gridRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<number | null>(null);
   const isDragging = useRef(false);
@@ -214,25 +217,30 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
   const lastPointerCellRef = useRef<[number, number] | null>(null);
   const [pulseCp, setPulseCp] = useState(0);
   const [finalScore, setFinalScore] = useState<number | null>(null);
-
-  // Start timer immediately when game loads
-  useEffect(() => {
-    setStartTime(Date.now());
-  }, []);
-
-  useEffect(() => {
-    if (startTime && !done) {
-      timerRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - startTime) / 1000)), 1000);
-      return () => clearInterval(timerRef.current);
-    }
-  }, [startTime, done]);
+  const prevLenRef = useRef(0);
 
   useEffect(() => {
     pathRef.current = path;
   }, [path]);
 
+  // Coming back to a game you started: put your line back where you left it
+  useEffect(() => {
+    const saved = attempt.savedProgress?.path;
+    if (Array.isArray(saved) && saved.length) {
+      pathRef.current = saved;
+      prevLenRef.current = saved.length; // no buzz for the restored cells
+      setPath(saved);
+      setStarted(true);
+    }
+  }, [attempt.savedProgress]);
+
+  // Save the line as you draw it
+  const saveProgress = attempt.saveProgress;
+  useEffect(() => {
+    if (attempt.status === 'running') saveProgress({ path });
+  }, [path, attempt.status, saveProgress]);
+
   // Feel: a tick for every new cell, a stronger beat (and a pulse) when you reach the next number
-  const prevLenRef = useRef(0);
   useEffect(() => {
     const grew = path.length > prevLenRef.current;
     prevLenRef.current = path.length;
@@ -333,8 +341,7 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     if (currentPath.length === puzzle.size * puzzle.size) {
       // Verify all checkpoints are hit in order
       setDone(true);
-      clearInterval(timerRef.current);
-      const time = Math.floor((Date.now() - (startTime ?? Date.now())) / 1000);
+      const time = attempt.finish();
       const score = Math.max(1, Math.round(settings.labyrinth_max_points / (1 + time / (settings.labyrinth_time_param * 2))));
       buzz([15, 50, 15, 50, 30]);
       window.setTimeout(() => setFinalScore(score), 600);
@@ -347,7 +354,7 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
         meta: { time_seconds: time },
       });
     }
-  }, [puzzle, startTime, settings, playerName, deviceId, submitScore, roundId]);
+  }, [puzzle, attempt, settings, playerName, deviceId, submitScore, roundId]);
 
   const schedulePathRender = useCallback((nextPath: [number, number][]) => {
     pathRef.current = nextPath;
@@ -481,7 +488,7 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
   }, []);
 
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (done) return;
+    if (done || covered) return;
     e.preventDefault();
     updateGridMetrics();
     isDragging.current = true;
@@ -493,7 +500,7 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
     if (cell) {
       processPointerCell(cell);
     }
-  }, [done, updateGridMetrics, getCellFromPoint, processPointerCell]);
+  }, [done, covered, updateGridMetrics, getCellFromPoint, processPointerCell]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging.current || activePointerIdRef.current !== e.pointerId) return;
@@ -591,13 +598,14 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
       </CardHeader>
       <CardContent className={isMobile ? 'px-0' : 'px-4'}>
         <div className="flex flex-col items-center gap-3">
+          <div className="relative">
           <div
             ref={gridRef}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerCancel}
-            className={`inline-grid gap-px rounded-2xl overflow-hidden touch-none w-fit select-none ${error ? 'wordle-shake' : ''}`}
+            className={`inline-grid gap-px rounded-2xl overflow-hidden touch-none w-fit select-none ${error ? 'wordle-shake' : ''} ${covered ? 'invisible' : ''}`}
             style={{
               gridTemplateColumns: `repeat(${puzzle.size}, ${cellSize})`,
               // The 1px gaps between cells show this colour: thin lines that mark out the grid.
@@ -680,6 +688,16 @@ export function LabyrinthGame({ playerName, roundId }: LabyrinthGameProps) {
                 );
               })
             )}
+          </div>
+          {covered && (
+            <ReadyCover
+              status={attempt.status}
+              rules="Draw one line from ① through every cell, passing the numbers in order. Drag back over your line to undo."
+              elapsedSec={elapsed}
+              onStart={attempt.start}
+              onResume={attempt.resume}
+            />
+          )}
           </div>
         </div>
 
