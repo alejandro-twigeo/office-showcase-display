@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { ChallengeColleague } from '../ChallengeColleague';
 import { buzz } from '@/lib/haptics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,6 +9,8 @@ import { useMinigameSettings } from '@/hooks/useMinigameSettings';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { CheckCircle, Clock } from 'lucide-react';
 import { GameCelebration } from '../GameCelebration';
+import { ReadyCover } from '../ReadyCover';
+import { useMinigameAttempt } from '@/hooks/useMinigameAttempt';
 
 const GAME_ID = 'sudoku';
 
@@ -86,33 +88,45 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
 
   const [grid, setGrid] = useState<Grid>(() => puzzle.map(r => [...r]));
   const [selectedCell, setSelectedCell] = useState<{ r: number; c: number } | null>(null);
-  const [startTime, setStartTime] = useState<number | null>(null);
-  const [elapsed, setElapsed] = useState(0);
   const [done, setDone] = useState(false);
   const [hintMessage, setHintMessage] = useState('');
   const [hintCell, setHintCell] = useState<string | null>(null);
   const [hintUsed, setHintUsed] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setInterval>>();
   const [flashCells, setFlashCells] = useState<Set<string>>(new Set());
   const [finalScore, setFinalScore] = useState<number | null>(null);
 
-  // Timer
+  // Start, pause when you leave, resume where you were. The clock only counts time with the grid open.
+  const attempt = useMinigameAttempt<{ grid?: Grid; hintUsed?: boolean }>(GAME_ID, playerName, roundId, deviceId);
+  const elapsed = attempt.elapsedSec;
+  const covered = !done && attempt.status !== 'running';
+
+  // Coming back to a grid you started: put your numbers back
   useEffect(() => {
-    if (startTime && !done) {
-      timerRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - startTime) / 1000)), 1000);
-      return () => clearInterval(timerRef.current);
-    }
-  }, [startTime, done]);
+    const saved = attempt.savedProgress;
+    if (!saved) return;
+    if (Array.isArray(saved.grid) && saved.grid.length === 6) setGrid(saved.grid);
+    if (saved.hintUsed) setHintUsed(true);
+  }, [attempt.savedProgress]);
+
+  // Save the grid as you fill it
+  const saveProgress = attempt.saveProgress;
+  useEffect(() => {
+    if (attempt.status === 'running') saveProgress({ grid, hintUsed });
+  }, [grid, hintUsed, attempt.status, saveProgress]);
+
+  // Leaving clears the selection, so coming back starts clean
+  useEffect(() => {
+    if (covered) setSelectedCell(null);
+  }, [covered]);
 
   const handleCellClick = (r: number, c: number) => {
-    if (puzzle[r][c] !== null) return; // Fixed cell
+    if (covered || puzzle[r][c] !== null) return; // Fixed cell
     setSelectedCell({ r, c });
     buzz(4);
-    if (!startTime) setStartTime(Date.now());
   };
 
   const handleNumberInput = async (num: number) => {
-    if (!selectedCell) return;
+    if (!selectedCell || covered) return;
     const { r, c } = selectedCell;
     const newGrid = grid.map(row => [...row]);
     newGrid[r][c] = num === 0 ? null : num;
@@ -151,7 +165,7 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
     const isComplete = newGrid.every((row, ri) => row.every((cell, ci) => cell === solved[ri][ci]));
     if (isComplete) {
       setDone(true);
-      const time = Math.floor((Date.now() - (startTime ?? Date.now())) / 1000);
+      const time = attempt.finish();
       const baseScore = Math.round(settings.sudoku_max_points / (1 + time / settings.sudoku_time_param));
       const score = Math.max(1, baseScore - (hintUsed ? settings.sudoku_hint_penalty : 0));
       setSelectedCell(null);
@@ -217,7 +231,7 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
         </div>
       </CardHeader>
       <CardContent className={isMobile ? 'space-y-3 px-0 pb-3' : 'space-y-3 px-1 lg:px-3 pb-3'}>
-        <div className="flex flex-col items-center gap-3">
+        <div className={`relative flex flex-col items-center gap-3 ${covered ? 'invisible' : ''}`}>
           <div className={`inline-grid grid-cols-6 gap-0 border-2 border-foreground rounded w-full ${isMobile ? '' : 'max-w-md lg:max-w-[22rem] mx-auto'}`}>
             {grid.map((row, ri) => row.map((cell, ci) => {
               const isFixed = puzzle[ri][ci] !== null;
@@ -278,6 +292,15 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
               <p className="text-center text-sm text-muted-foreground">{hintMessage}</p>
             )}
           </div>
+          {covered && (
+            <ReadyCover
+              status={attempt.status}
+              rules="Fill the grid so every row, column and 2×3 box has 1 to 6. The clock starts when you press Start."
+              elapsedSec={elapsed}
+              onStart={attempt.start}
+              onResume={attempt.resume}
+            />
+          )}
         </div>
 
         <GameCelebration
