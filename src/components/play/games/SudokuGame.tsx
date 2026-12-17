@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { ChallengeColleague } from '../ChallengeColleague';
 import { buzz } from '@/lib/haptics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -207,6 +207,68 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
 
   const formatTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
+  // Numbers that break a rule right now (same number twice in a row, column or 2×3 box).
+  // Only your own entries are marked; it never compares with the answer.
+  const clashes = useMemo(() => {
+    const out = new Set<string>();
+    for (let r = 0; r < 6; r++) {
+      for (let c = 0; c < 6; c++) {
+        const v = grid[r][c];
+        if (v === null || puzzle[r][c] !== null) continue;
+        const br = Math.floor(r / 2) * 2;
+        const bc = Math.floor(c / 3) * 3;
+        let clash = false;
+        for (let i = 0; i < 6 && !clash; i++) {
+          if ((i !== c && grid[r][i] === v) || (i !== r && grid[i][c] === v)) clash = true;
+        }
+        for (let i = br; i < br + 2 && !clash; i++) {
+          for (let j = bc; j < bc + 3; j++) if ((i !== r || j !== c) && grid[i][j] === v) clash = true;
+        }
+        if (clash) out.add(`${r}-${c}`);
+      }
+    }
+    return out;
+  }, [grid, puzzle]);
+
+  // How many of each number are still to place
+  const left = useMemo(() => {
+    const counts = [0, 6, 6, 6, 6, 6, 6];
+    grid.forEach((row) => row.forEach((v) => v !== null && counts[v]--));
+    return counts;
+  }, [grid]);
+
+  // Laptops: 1–6 to fill, arrows to move, Backspace to clear
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyRef.current = (e: KeyboardEvent) => {
+    if (covered || done || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^[1-6]$/.test(e.key) && selectedCell) {
+      e.preventDefault();
+      handleNumberInput(Number(e.key));
+    } else if ((e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') && selectedCell) {
+      e.preventDefault();
+      handleNumberInput(0);
+    } else if (e.key.startsWith('Arrow')) {
+      e.preventDefault();
+      const [dr, dc] = e.key === 'ArrowUp' ? [-1, 0] : e.key === 'ArrowDown' ? [1, 0] : e.key === 'ArrowLeft' ? [0, -1] : [0, 1];
+      let r = selectedCell?.r ?? 0;
+      let c = selectedCell?.c ?? -1;
+      // Step in that direction to the next cell you can fill
+      for (let i = 0; i < 36; i++) {
+        r = (r + dr + 6) % 6;
+        c = (c + dc + 6) % 6;
+        if (puzzle[r][c] === null) {
+          setSelectedCell({ r, c });
+          return;
+        }
+      }
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   if (todayScore && !done) {
     return (
       <Card>
@@ -244,6 +306,7 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
                 (sel.r === ri || sel.c === ci || (Math.floor(sel.r / 2) === Math.floor(ri / 2) && Math.floor(sel.c / 3) === Math.floor(ci / 3)));
               const isSameNumber = selVal !== null && cell === selVal && !isSelected;
               const isFlash = flashCells.has(`${ri}-${ci}`);
+              const isClash = clashes.has(`${ri}-${ci}`);
               const borderR = ci === 2 ? 'border-r-2 border-r-foreground' : 'border-r border-r-border';
               const borderB = ri === 1 || ri === 3 ? 'border-b-2 border-b-foreground' : 'border-b border-b-border';
               return (
@@ -252,8 +315,9 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
                   onClick={() => handleCellClick(ri, ci)}
                   className={`relative aspect-square flex items-center justify-center text-[clamp(1.1rem,3vw,2.3rem)] lg:text-[clamp(1rem,1.4vw,1.35rem)] font-bold transition-colors duration-200
                     ${borderR} ${borderB}
-                    ${isFixed ? 'text-foreground' : 'text-primary cursor-pointer'}
+                    ${isFixed ? 'text-foreground' : isClash ? 'text-destructive cursor-pointer' : 'text-primary cursor-pointer'}
                     ${isHintCell ? 'bg-red-500 text-white'
+                      : isClash && !isSelected ? 'bg-destructive/10'
                       : isSelected ? 'bg-primary/25 shadow-[inset_0_0_0_2px_hsl(var(--primary))]'
                       : isFlash ? 'bg-green-500/25'
                       : isSameNumber ? 'bg-primary/15'
@@ -269,9 +333,10 @@ export function SudokuGame({ playerName, roundId }: SudokuGameProps) {
           {/* Number pad */}
           <div className={`flex gap-1.5 w-full justify-center ${isMobile ? '' : 'max-w-md lg:max-w-[22rem]'}`}>
             {[1, 2, 3, 4, 5, 6].map(n => (
-              <Button key={n} variant="outline" size="sm" className="flex-1 h-14 lg:h-12 text-xl lg:text-lg font-bold p-0 rounded-xl transition-transform active:scale-90"
+              <Button key={n} variant="outline" size="sm" className={`flex-1 h-14 lg:h-12 flex-col gap-0 text-xl lg:text-lg font-bold p-0 rounded-xl transition-transform active:scale-90 ${left[n] <= 0 ? 'opacity-40' : ''}`}
                 onClick={() => handleNumberInput(n)} disabled={!selectedCell}>
-                {n}
+                <span className="leading-none">{n}</span>
+                <span className="text-[0.6rem] font-medium leading-tight text-muted-foreground">{Math.max(0, left[n])} left</span>
               </Button>
             ))}
             <Button variant="ghost" size="sm" className="flex-1 h-14 lg:h-12 text-lg lg:text-base p-0 rounded-xl"
