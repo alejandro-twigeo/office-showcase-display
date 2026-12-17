@@ -13,6 +13,9 @@ import teamRiddleIcon from '@/assets/team-riddle-icon.svg';
 import { TeamRiddleGame } from './games/TeamRiddleGame';
 import { PlayHub } from './PlayHub';
 import { ActivityChart } from './ActivityChart';
+import { HowToPlay, hasIntro } from './HowToPlay';
+import { useGameIntro } from '@/hooks/useGameIntro';
+import { HelpCircle } from 'lucide-react';
 
 /** Built-in icons for games that don't have one uploaded in Manager yet */
 const LOCAL_ICONS: Record<string, string> = { riddle: riddleIcon, team_riddle: teamRiddleIcon };
@@ -46,6 +49,24 @@ export const MiniGamesSelector = forwardRef<MiniGamesSelectorHandle, MiniGamesSe
   }, []);
   const { icons } = useGameIcons();
 
+  // How to play: opens by itself the first two times per person and game, then from the button.
+  // While it opens by itself, the game waits behind it, so no clock runs while people read.
+  const introGame = selectedGame && hasIntro(selectedGame) ? selectedGame : null;
+  const intro = useGameIntro(introGame, playerName);
+  const [introOpen, setIntroOpen] = useState(false);
+  const [introAuto, setIntroAuto] = useState(false);
+  useEffect(() => {
+    setIntroOpen(false);
+    setIntroAuto(false);
+  }, [selectedGame]);
+  useEffect(() => {
+    if (intro.state === 'auto') {
+      setIntroAuto(true);
+      setIntroOpen(true);
+    }
+  }, [intro.state]);
+  const holdGame = !!introGame && (intro.state === 'loading' || (introAuto && introOpen));
+
   useImperativeHandle(ref, () => ({
     reset: () => { setSelectedGame(null); onGameChange?.(null); },
   }));
@@ -55,9 +76,48 @@ export const MiniGamesSelector = forwardRef<MiniGamesSelectorHandle, MiniGamesSe
     onGameChange?.(id);
   };
 
+  if (selectedGame && holdGame) {
+    return (
+      <>
+        <div className="min-h-[20rem] rounded-xl border bg-card" aria-hidden />
+        {introGame && (
+          <HowToPlay
+            gameId={introGame}
+            open={introOpen}
+            autoShowing={introAuto ? intro.showing : 0}
+            onClose={() => setIntroOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
   if (selectedGame) {
     return (
       <div className="space-y-4">
+        {introGame && (
+          <>
+            <div className="-mb-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setIntroAuto(false);
+                  setIntroOpen(true);
+                }}
+                className="glass-chip inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-white hover:text-foreground"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                How to play
+              </button>
+            </div>
+            <HowToPlay
+              gameId={introGame}
+              open={introOpen}
+              autoShowing={introAuto ? intro.showing : 0}
+              onClose={() => setIntroOpen(false)}
+            />
+          </>
+        )}
         {selectedGame === 'wordle' && <WordleGame playerName={playerName} roundId={roundId} />}
         {selectedGame === 'city_guess' && <CityGuessGame playerName={playerName} roundId={roundId} />}
         {selectedGame === 'color_memory' && <ColorMemoryGame playerName={playerName} roundId={roundId} />}
