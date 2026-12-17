@@ -2,8 +2,41 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 
-/** The chat clears when nobody has written for this long */
-export const CHAT_TTL_MS = 2 * 60 * 60 * 1000;
+/**
+ * The chat lasts the whole office day: from the start of the day in Stockholm until the day ends
+ * in New York. So it starts fresh at midnight New York time (06:00 in Stockholm), and the database
+ * clears the old day on the first message after that (see docs/sql/09_chat_lasts_the_day.sql).
+ */
+export const CHAT_DAY_TIMEZONE = "America/New_York";
+
+/** How far `zone`'s clock is ahead of UTC at the moment `at`, in ms */
+function zoneOffset(at: number, zone: string): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(new Date(at))
+      .map((p) => [p.type, p.value])
+  );
+  const wall = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return wall - Math.floor(at / 1000) * 1000;
+}
+
+/** When today's chat started: the last midnight in New York (06:00 in Stockholm), as a timestamp */
+export function chatDayStart(now: number = Date.now()): number {
+  const ahead = zoneOffset(now, CHAT_DAY_TIMEZONE);
+  const wall = new Date(now + ahead);
+  const midnightWall = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate());
+  // Daylight saving can change the offset between midnight and now: use midnight's own offset
+  return midnightWall - zoneOffset(midnightWall - ahead, CHAT_DAY_TIMEZONE);
+}
 export const CHAT_MAX_LEN = 140;
 
 export interface ChatMessage {
@@ -33,8 +66,8 @@ export const PHOTO_ONLY = "📷";
 const chatTable = () => (supabase as any).from("chat_messages");
 
 /**
- * Office chat: one shared conversation, oldest message first. Every new message keeps the
- * whole chat alive; when nobody has written for 2 hours it clears (the database does too).
+ * Office chat: one shared conversation, oldest message first. It lasts the whole office day
+ * (Stockholm morning to the end of the day in New York) and starts fresh after that.
  */
 export function useChat() {
   const queryClient = useQueryClient();
@@ -70,21 +103,17 @@ export function useChat() {
     };
   }, [channelName, queryClient]);
 
-  // Re-check every 30 s so a quiet chat clears on time
+  // Re-check every 30 s so the chat starts fresh on time when the day ends
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
 
-  /** The live chat: the messages since the last 2-hour silence, oldest first. Empty once it has gone quiet. */
+  /** Today's chat: every message since the day started (last midnight in New York), oldest first */
   const messages = useMemo<ChatMessage[]>(() => {
-    if (!all.length) return [];
-    const times = all.map((m) => Date.parse(m.created_at));
-    if (now - times[times.length - 1] >= CHAT_TTL_MS) return [];
-    let start = all.length - 1;
-    while (start > 0 && times[start] - times[start - 1] < CHAT_TTL_MS) start--;
-    return all.slice(start);
+    const since = chatDayStart(now);
+    return all.filter((m) => Date.parse(m.created_at) >= since);
   }, [all, now]);
 
   const invalidate = () => {
