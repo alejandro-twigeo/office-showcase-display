@@ -10,6 +10,7 @@ import { byName } from "@/lib/byName";
 import { CameraIcon } from "@/components/HandCameraIcon";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { TypingDots } from "@/components/TypingDots";
+import { EmojiPicker } from "@/components/EmojiPicker";
 import { useIsAdmin } from "@/hooks/usePlayer";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -79,6 +80,22 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
     setError("");
     setDraft(m.body === PHOTO_ONLY ? "" : m.body);
     setTimeout(() => inputRef.current?.focus(), 0);
+  };
+  // An emoji from the picker goes where the cursor is (or at the end), then the cursor sits after it
+  const insertEmoji = (emoji: string) => {
+    const el = inputRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? draft.length;
+    const next = (draft.slice(0, start) + emoji + draft.slice(end)).slice(0, CHAT_MAX_LEN);
+    if (next === draft) return;
+    setDraft(next);
+    setError("");
+    notify();
+    const at = Math.min(start + emoji.length, next.length);
+    setTimeout(() => {
+      el?.focus();
+      el?.setSelectionRange(at, at);
+    }, 0);
   };
   const cancelEdit = () => {
     setEditing(null);
@@ -354,6 +371,7 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
           >
             <CameraIcon weight={3} className="h-6 w-6" />
           </Button>
+          <EmojiPicker onPick={insertEmoji} disabled={sending} />
           <Input
             ref={inputRef}
             value={draft}
