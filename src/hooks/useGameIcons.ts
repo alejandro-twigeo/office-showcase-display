@@ -5,6 +5,10 @@ import { supabase } from '@/integrations/supabase/client';
 export type GameIcons = Record<string, string>; // gameId -> public URL
 export const LEADERBOARD_PLAYER_COUNT_KEY = '__leaderboard_player_count';
 export const SUDOKU_HINT_PENALTY_KEY = '__sudoku_hint_penalty';
+/** Team riddle points by number of clues open, e.g. [50, 40, 30, 20, 10] */
+export const TEAM_RIDDLE_POINTS_KEY = '__team_riddle_points';
+/** Wrong team riddle guesses allowed per person per day */
+export const TEAM_RIDDLE_GUESSES_KEY = '__team_riddle_guesses';
 export const TV_FEATURE_MODE_KEY = '__tv_feature_mode';
 export const TV_FLOW_FULLSCREEN_KEY = '__tv_flow_fullscreen';
 const DEFAULT_LEADERBOARD_PLAYER_COUNT = 3;
