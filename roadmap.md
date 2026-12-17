@@ -15,3 +15,8 @@
 
 - [x] Make the chat scrollable and open it at the newest message, on the TV tile and on the Play page.
 - [x] Restore the music “Up next” queue area on the TV page, including its empty state when nothing is playing.
+
+# Music continuity
+
+- [ ] Prevent local YouTube errors and stale end events from draining the shared queue.
+- [ ] Verify automatic refill and queue visibility across song transitions.

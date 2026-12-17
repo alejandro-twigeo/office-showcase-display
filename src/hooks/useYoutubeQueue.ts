@@ -90,7 +90,8 @@ let lastMixAsk: { seed: string; at: number } | null = null;
  * only the TV, and it keeps asking while the queue is still short, so one failed try doesn't
  * leave the room with a single song.
  */
-function useMixTopUp(seed: string | undefined, waiting: number, ready: boolean) {
+export function useMixTopUp(seed: string | undefined, waiting: number, ready: boolean) {
+  const queryClient = useQueryClient();
   const [tick, setTick] = useState(0);
   const short = ready && !!seed && waiting < MIX_TARGET;
   useEffect(() => {
@@ -103,8 +104,13 @@ function useMixTopUp(seed: string | undefined, waiting: number, ready: boolean) 
     const now = Date.now();
     if (lastMixAsk && lastMixAsk.seed === seed && now - lastMixAsk.at < MIX_RETRY_MS) return;
     lastMixAsk = { seed, at: now };
-    supabase.functions.invoke("youtube-mix", { body: { seed } }).catch(() => {});
-  }, [short, seed, waiting, tick]);
+    supabase.functions.invoke("youtube-mix", { body: { seed } }).then(({ error }) => {
+      if (error) return;
+      // Display newly added songs even if their realtime event is missed.
+      queryClient.invalidateQueries({ queryKey: ["video-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["current-video"] });
+    }).catch(() => {});
+  }, [short, seed, waiting, tick, queryClient]);
 }
 
 export function useYoutubeQueue() {
@@ -113,6 +119,7 @@ export function useYoutubeQueue() {
   // Current playing video
   const { data: currentVideo, isLoading: loadingCurrent } = useQuery<YouTubeVideo | null>({
     queryKey: ["current-video"],
+    refetchInterval: 15_000,
     queryFn: async (): Promise<YouTubeVideo | null> => {
       const { data, error } = await ytQueue()
         .select("*")
@@ -128,6 +135,7 @@ export function useYoutubeQueue() {
   // Queued videos ordered by queued_at
   const { data: queue = [], isLoading: loadingQueue } = useQuery<YouTubeVideo[]>({
     queryKey: ["video-queue"],
+    refetchInterval: 15_000,
     queryFn: async (): Promise<YouTubeVideo[]> => {
       const { data, error } = await ytQueue()
         .select("*")
@@ -139,7 +147,7 @@ export function useYoutubeQueue() {
     },
   });
 
-  useMixTopUp(currentVideo?.video_id, queue.length, !loadingCurrent && !loadingQueue);
+  useMixTopUp(currentVideo?.video_id ?? queue[0]?.video_id, queue.length, !loadingCurrent && !loadingQueue);
 
   // Recent videos list used for both history and playlist suggestions.
   // Previously this only fetched "played" videos which meant newly-added

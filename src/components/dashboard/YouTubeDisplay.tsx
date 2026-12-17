@@ -255,19 +255,19 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
 
   // "Up next" is kept at 10 songs with YouTube's own Mix by useYoutubeQueue (see useMixTopUp)
 
-  // Next song: the TV isn't logged in, so it uses the database function made for exactly this.
-  // Then it catches up with the clock and reads the queue again, so the next song loads even if the
-  // live updates from the database didn't come through.
+  // Automatic transitions use only the server clock. A local iframe error or stale
+  // "ended" event must never skip the shared song for every other screen.
   const handleVideoEnd = useCallback(async () => {
     if (hasAdvancedRef.current) return;
     hasAdvancedRef.current = true;
     try {
-      await tvRpc("tv_advance_queue", { p_current: currentVideoIdRef.current ?? null });
       await tvRpc("music_catch_up", {});
     } catch {
       /* the watchdog below tries again */
+    } finally {
+      hasAdvancedRef.current = false;
+      refreshQueue();
     }
-    refreshQueue();
   }, [refreshQueue]);
 
   // Keep currentVideoIdRef in sync so the stale-closure-safe callback always has the latest id
@@ -350,6 +350,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
         events: {
           onReady: () => {
             playerReadyRef.current = true;
+            reportDuration();
             // Jump to the exact spot on the clock (the start parameter is whole seconds), then play.
             // Autoplay is often blocked by the browser, so ask explicitly.
             playerRef.current?.seekTo(positionOf(clockRef.current), true);
@@ -366,8 +367,9 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
               pendingVideoIdRef.current = undefined;
             }
           },
-          // Video removed, private or not embeddable: skip it instead of stalling the queue
+          // A browser/embed failure is local; leave the shared queue on its clock.
           onError: () => {
+            showNote("YouTube couldn’t play on this screen. The shared queue has not been skipped.");
             handleVideoEnd();
           },
           onStateChange: (event: { data: number }) => {
@@ -435,7 +437,6 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
       if (!p || !playerReadyRef.current) return;
       const state = p.getPlayerState(); // 0 ended, 1 playing, 2 paused, 3 buffering
       if (state === 0) {
-        hasAdvancedRef.current = false; // the last try didn't take: try again
         handleVideoEnd();
         return;
       }
