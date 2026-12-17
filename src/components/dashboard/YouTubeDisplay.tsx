@@ -1,6 +1,6 @@
 import { Card } from "@/components/ui/card";
 import { useYoutubeQueue, MIX_BY } from "@/hooks/useYoutubeQueue";
-import { ListMusic, Volume2, SkipForward, Loader2, Pause, Play, Square, X } from "lucide-react";
+import { ListMusic, Volume2, VolumeX, SkipForward, Loader2, Pause, Play, Square, X } from "lucide-react";
 import partitureVideo from "@/assets/partiture.mp4";
 import { useEffect, useRef, useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -14,6 +14,8 @@ import { QueueStrip } from "./QueueStrip";
 import { NowPlayingIcon } from "./NowPlayingIcon";
 import { setMusicOn } from "@/lib/musicSession";
 
+/** This browser chose "Mute for me" on the dashboard music */
+const MUTED_FOR_ME_KEY = "tvigeo-music-muted-for-me";
 
 /* ── YouTube IFrame API bootstrap ───────────────────────────────────────── */
 
@@ -95,7 +97,7 @@ export function loadYouTubeAPI(onReady: () => void) {
   document.head.appendChild(script);
 }
 
-/* ── Component ────────────────────────────────────────────────────────────────────── */
+/* ── Component ──────────────────────────────────────────────────────────────────── */
 
 export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing: boolean) => void } = {}) {
   const { currentVideo, queue, addToQueue, reorderQueue } = useYoutubeQueue();
@@ -235,6 +237,41 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
     setMusicOn(true);
   }, []);
 
+  // "Mute for me": the music is shared, so anyone with the dashboard open hears it. This silences it on
+  // this screen only (the song keeps going for everyone else) and is remembered on this browser.
+  const [mutedForMe, setMutedForMe] = useState(() => {
+    try {
+      return localStorage.getItem(MUTED_FOR_ME_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const mutedForMeRef = useRef(mutedForMe);
+  mutedForMeRef.current = mutedForMe;
+  const toggleMuteForMe = useCallback(
+    (e?: React.MouseEvent) => {
+      e?.stopPropagation();
+      const next = !mutedForMeRef.current;
+      setMutedForMe(next);
+      try {
+        localStorage.setItem(MUTED_FOR_ME_KEY, next ? "1" : "0");
+      } catch {
+        /* private mode: it just won't be remembered */
+      }
+      if (next) {
+        playerRef.current?.mute();
+        mutedRef.current = true;
+        setSoundBlocked(false);
+        setMusicOn(false);
+        showNote("Muted here only. Anyone with the dashboard open still hears it.");
+      } else {
+        enableSound();
+        showNote("Sound back on. Shared music: everyone on the dashboard hears it.");
+      }
+    },
+    [enableSound]
+  );
+
   // Briefly spotlight a video when someone adds it to the queue
   const [spotlight, setSpotlight] = useState<(typeof queue)[number] | null>(null);
   const seenQueueIdsRef = useRef(new Set<string>());
@@ -351,6 +388,11 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
           onReady: () => {
             playerReadyRef.current = true;
             reportDuration();
+            // Muted for me on this browser: stay quiet, the song still runs on the shared clock
+            if (mutedForMeRef.current) {
+              playerRef.current?.mute();
+              mutedRef.current = true;
+            }
             // Jump to the exact spot on the clock (the start parameter is whole seconds), then play.
             // Autoplay is often blocked by the browser, so ask explicitly.
             playerRef.current?.seekTo(positionOf(clockRef.current), true);
@@ -559,7 +601,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
               ref={containerRef}
               className="absolute inset-0 bg-secondary rounded-[clamp(10px,0.9vw,18px)] overflow-hidden [&_iframe]:!h-full [&_iframe]:!w-full [&_iframe]:pointer-events-none"
             />
-            {soundBlocked && (
+            {soundBlocked && !mutedForMe && (
               <button
                 onClick={enableSound}
                 className="absolute bottom-[clamp(8px,0.8vw,16px)] left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 rounded-full bg-primary px-[clamp(14px,1.2vw,24px)] py-[clamp(8px,0.6vw,12px)] text-primary-foreground font-semibold text-sm lg:text-[clamp(14px,1vw,20px)] shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -613,6 +655,21 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
                 </span>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Small screens: the shared music, and a way to mute it just here */}
+        {currentVideo && (
+          <div className="flex lg:hidden items-center gap-2 text-[11px] text-muted-foreground">
+            <span className="min-w-0 flex-1">Shared music: anyone with the dashboard open hears it.</span>
+            <button
+              type="button"
+              onClick={toggleMuteForMe}
+              className="flex shrink-0 items-center gap-1 rounded-full border border-primary/35 px-2.5 py-1 font-semibold text-primary"
+            >
+              {mutedForMe ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              {mutedForMe ? "Unmute" : "Mute for me"}
+            </button>
           </div>
         )}
 
@@ -686,6 +743,21 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
               </div>
             ) : (
               <div className="flex shrink-0 gap-[clamp(4px,0.4vw,8px)]">
+                {/* Just this screen: the music is shared, anyone with the dashboard open hears it */}
+                <button
+                  type="button"
+                  onClick={toggleMuteForMe}
+                  aria-pressed={mutedForMe}
+                  title={
+                    mutedForMe
+                      ? "Muted on this screen only. Click to hear the shared music again."
+                      : "The music is shared: anyone with the dashboard open hears it. This mutes it on this screen only."
+                  }
+                  className={`${ctrlBase} border px-[0.7em] ${mutedForMe ? "border-primary bg-primary/[0.1] text-primary" : "border-primary/35 text-primary [@media(hover:hover)]:hover:bg-primary/[0.08]"}`}
+                >
+                  {mutedForMe ? <Volume2 className="h-[50%] w-auto shrink-0" /> : <VolumeX className="h-[50%] w-auto shrink-0" />}
+                  {mutedForMe ? "Unmute" : "Mute for me"}
+                </button>
                 {/* ⏸ / ▶ for everyone */}
                 <button
                   type="button"

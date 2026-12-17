@@ -50,6 +50,8 @@ export function ChallengeColleague({ playerName, roundId, game }: ChallengeColle
 
   const gameName = GAME_NAMES[game] ?? game;
   const alreadySent = new Set(a.challenges.filter((c) => c.from === playerName && c.game === game).map((c) => c.to));
+  // Already played this game today: their score is in, so there's nothing left for them to beat
+  const alreadyPlayed = new Set(a.events.filter((e) => e.game === game && e.day === a.today).map((e) => e.player));
   const others = [...a.players.values()].filter((p) => p.name !== playerName).sort(byName);
 
   const send = async () => {
@@ -96,13 +98,14 @@ export function ChallengeColleague({ playerName, roundId, game }: ChallengeColle
       <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
         {others.map((p) => {
           const done = alreadySent.has(p.name);
+          const played = alreadyPlayed.has(p.name);
           return (
             <button
               key={p.name}
-              disabled={done}
+              disabled={done || played}
               onClick={() => setTo(p.name)}
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${to === p.name ? "bg-primary text-primary-foreground" : "bg-secondary"}`}
-              title={done ? "Already challenged today" : undefined}
+              title={done ? "Already challenged today" : played ? `Already played ${gameName} today` : undefined}
             >
               <PlayerAvatar avatar={p.avatar} name={p.name} size="1.7em" still /> {p.name}
               {done && <Check className="h-3 w-3" />}
@@ -113,7 +116,7 @@ export function ChallengeColleague({ playerName, roundId, game }: ChallengeColle
       <Button className="w-full gap-2" disabled={!to || submit.isPending} onClick={send}>
         <Swords className="h-4 w-4" /> Send challenge
       </Button>
-      <p className="text-center text-[0.7rem] text-muted-foreground">It shows on the TV and on their phone. They have until the end of today.</p>
+      <p className="text-center text-[0.7rem] text-muted-foreground">It shows on the TV and on their phone. They have until the end of today. Greyed out: already played {gameName} today.</p>
     </div>
   );
 }

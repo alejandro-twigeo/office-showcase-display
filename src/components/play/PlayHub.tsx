@@ -44,6 +44,11 @@ export function PlayHub({ playerName, roundId, onOpenGame }: PlayHubProps) {
   );
   const inbox = a.challenges.filter((c) => c.to === playerName);
   const others = [...a.players.values()].filter((p) => p.name !== playerName).sort(byName);
+  // People who already played the picked game today: their score is in, so they can't be challenged on it
+  const alreadyPlayed = useMemo(
+    () => new Set(game ? a.events.filter((e) => e.game === game && e.day === a.today).map((e) => e.player) : []),
+    [a.events, a.today, game]
+  );
 
   const send = async () => {
     const mine = myToday.find((e) => e.game === game);
@@ -147,7 +152,11 @@ export function PlayHub({ playerName, roundId, onOpenGame }: PlayHubProps) {
                   {myToday.map((e) => (
                     <button
                       key={e.game}
-                      onClick={() => setGame(e.game)}
+                      onClick={() => {
+                        setGame(e.game);
+                        // The person picked already played this one today: pick again
+                        if (to && a.events.some((x) => x.player === to && x.game === e.game && x.day === a.today)) setTo(null);
+                      }}
                       className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${game === e.game ? "bg-primary text-primary-foreground" : "bg-secondary"}`}
                     >
                       {GAME_NAMES[e.game] ?? e.game} · {e.score}
@@ -158,21 +167,26 @@ export function PlayHub({ playerName, roundId, onOpenGame }: PlayHubProps) {
               <div className="space-y-1.5">
                 <p className="text-xs text-muted-foreground">2. Who should beat it?</p>
                 <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
-                  {others.map((p) => (
-                    <button
-                      key={p.name}
-                      onClick={() => setTo(p.name)}
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${to === p.name ? "bg-primary text-primary-foreground" : "bg-secondary"}`}
-                    >
-                      <PlayerAvatar avatar={p.avatar} name={p.name} size="1.7em" still /> {p.name}
-                    </button>
-                  ))}
+                  {others.map((p) => {
+                    const played = alreadyPlayed.has(p.name);
+                    return (
+                      <button
+                        key={p.name}
+                        disabled={played}
+                        onClick={() => setTo(p.name)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${to === p.name ? "bg-primary text-primary-foreground" : "bg-secondary"}`}
+                        title={played && game ? `Already played ${GAME_NAMES[game] ?? game} today` : undefined}
+                      >
+                        <PlayerAvatar avatar={p.avatar} name={p.name} size="1.7em" still /> {p.name}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               <Button className="w-full gap-2" disabled={!game || !to || submit.isPending} onClick={send}>
                 <Check className="h-4 w-4" /> Send challenge
               </Button>
-              <p className="text-center text-[0.7rem] text-muted-foreground">It shows on the TV and on their phone. They have until the end of today.</p>
+              <p className="text-center text-[0.7rem] text-muted-foreground">It shows on the TV and on their phone. They have until the end of today. Greyed out: already played that game today.</p>
             </>
           )}
         </div>
