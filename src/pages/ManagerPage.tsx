@@ -15,6 +15,8 @@ import { usePresenceSnapshot } from '@/hooks/usePresenceCount';
 import {
   LEADERBOARD_PLAYER_COUNT_KEY,
   SUDOKU_HINT_PENALTY_KEY,
+  TEAM_RIDDLE_POINTS_KEY,
+  TEAM_RIDDLE_GUESSES_KEY,
   TV_FEATURE_MODE_KEY,
   TV_FLOW_FULLSCREEN_KEY,
   useGameIcons,
@@ -94,6 +96,8 @@ export default function ManagerPage() {
   const [editSudokuMax, setEditSudokuMax] = useState('100');
   const [editSudokuTime, setEditSudokuTime] = useState('300');
   const [editSudokuHintPenalty, setEditSudokuHintPenalty] = useState('15');
+  const [editTeamRiddlePoints, setEditTeamRiddlePoints] = useState('50, 40, 30, 20, 10');
+  const [editTeamRiddleGuesses, setEditTeamRiddleGuesses] = useState('3');
   const [editPairsMax, setEditPairsMax] = useState('100');
   const [editPairsTime, setEditPairsTime] = useState('120');
   const [editPairsMovePen, setEditPairsMovePen] = useState('2');
@@ -177,6 +181,8 @@ export default function ManagerPage() {
         setEditSudokuMax(String(d.sudoku_max_points ?? 100));
         setEditSudokuTime(String(d.sudoku_time_param ?? 300));
         setEditSudokuHintPenalty(String(d.game_icons?.[SUDOKU_HINT_PENALTY_KEY] ?? 15));
+        setEditTeamRiddlePoints(((d.game_icons?.[TEAM_RIDDLE_POINTS_KEY] as number[] | undefined) ?? [50, 40, 30, 20, 10]).join(', '));
+        setEditTeamRiddleGuesses(String(d.game_icons?.[TEAM_RIDDLE_GUESSES_KEY] ?? 3));
         setEditPairsMax(String(d.pairs_max_points ?? 100));
         setEditPairsTime(String(d.pairs_time_param ?? 120));
         setEditPairsMovePen(String(d.pairs_move_penalty ?? 2));
@@ -208,7 +214,10 @@ export default function ManagerPage() {
     const wap = editWordleAttemptPoints.map(Number);
     const leaderboardPlayers = parseInt(editLeaderboardPlayers);
     const sudokuHintPenalty = parseInt(editSudokuHintPenalty);
+    const teamRiddlePoints = editTeamRiddlePoints.split(',').map((x) => parseInt(x.trim())).filter((n) => !isNaN(n));
+    const teamRiddleGuesses = parseInt(editTeamRiddleGuesses);
     if (isNaN(distParam) || distParam <= 0 || multipliers.some(isNaN) || isNaN(wp) || wap.some(isNaN) || isNaN(leaderboardPlayers) || leaderboardPlayers < 1 || isNaN(sudokuHintPenalty) || sudokuHintPenalty < 0) return;
+    if (!teamRiddlePoints.length || isNaN(teamRiddleGuesses) || teamRiddleGuesses < 1) return;
     const maxGuesses = guessLimitEnabled ? parseInt(editMaxGuesses) || 5 : null;
     updateSettings.mutate({
       distance_parameter: distParam,
@@ -241,6 +250,8 @@ export default function ManagerPage() {
         ...existingGameIcons,
         [LEADERBOARD_PLAYER_COUNT_KEY]: leaderboardPlayers,
         [SUDOKU_HINT_PENALTY_KEY]: sudokuHintPenalty,
+        [TEAM_RIDDLE_POINTS_KEY]: teamRiddlePoints,
+        [TEAM_RIDDLE_GUESSES_KEY]: teamRiddleGuesses,
         [TV_FEATURE_MODE_KEY]: editTvFeatureMode,
         [TV_FLOW_FULLSCREEN_KEY]: editTvFlowFullscreen,
       },
@@ -470,6 +481,11 @@ export default function ManagerPage() {
                   <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14">Max pts</span><Input type="number" value={editLabMax} onChange={(e) => setEditLabMax(e.target.value)} className="h-6 text-xs flex-1" /></div>
                   <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14">Time</span><Input type="number" value={editLabTime} onChange={(e) => setEditLabTime(e.target.value)} className="h-6 text-xs flex-1" /></div>
                   <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14">Reset pen</span><Input type="number" value={editLabResetPen} onChange={(e) => setEditLabResetPen(e.target.value)} className="h-6 text-xs flex-1" /></div>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-xs font-medium">🧠 Team riddle</p>
+                  <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14" title="Points with 1, 2, 3… clues open">Pts/clue</span><Input value={editTeamRiddlePoints} onChange={(e) => setEditTeamRiddlePoints(e.target.value)} placeholder="50, 40, 30, 20, 10" className="h-6 text-xs flex-1" /></div>
+                  <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14" title="Wrong guesses per person per day">Guesses</span><Input type="number" min={1} value={editTeamRiddleGuesses} onChange={(e) => setEditTeamRiddleGuesses(e.target.value)} className="h-6 text-xs flex-1" /></div>
                 </div>
               </div>
             </div>
