@@ -127,8 +127,8 @@ async function todayStats(ctx: Ctx) {
     ctx.db.from("minigame_scores").select("player_name, game_id").gte("created_at", since),
     ctx.db.from("wordle_scores").select("player_name").gte("created_at", since),
   ]);
-  const games = (mini ?? []).filter((r) => !NOT_GAMES.has(r.game_id));
-  const players = new Set([...games.map((r) => r.player_name), ...(wordle ?? []).map((r) => r.player_name)]);
+  const games = ((mini ?? []) as { player_name: string; game_id: string }[]).filter((r) => !NOT_GAMES.has(r.game_id));
+  const players = new Set([...games.map((r) => r.player_name), ...((wordle ?? []) as { player_name: string }[]).map((r) => r.player_name)]);
   return { games: games.length + (wordle ?? []).length, players: players.size };
 }
 
@@ -145,7 +145,7 @@ async function topPostText(ctx: Ctx, opener: string) {
  * Today's thread. The first event of the day creates the post; anything that
  * arrives at the same moment waits for it instead of making a second one.
  */
-async function ensureThread(ctx: Ctx, opener: string): Promise<{ ts: string; opener: string } | null> {
+async function ensureThread(ctx: Ctx, opener: string): Promise<{ ts: string; opener: string; created: boolean } | null> {
   const { data: claimed } = await ctx.db
     .from("slack_daily_threads")
     .insert({ day: ctx.day, channel: ctx.channel, opener })
@@ -159,13 +159,13 @@ async function ensureThread(ctx: Ctx, opener: string): Promise<{ ts: string; ope
       return null;
     }
     await ctx.db.from("slack_daily_threads").update({ ts: res.ts }).eq("day", ctx.day);
-    return { ts: res.ts, opener };
+    return { ts: res.ts, opener, created: true };
   }
 
   // Someone else is creating it: wait up to ~5 s for the post to exist
   for (let i = 0; i < 10; i++) {
     const { data } = await ctx.db.from("slack_daily_threads").select("ts, opener").eq("day", ctx.day).maybeSingle();
-    if (data?.ts) return { ts: data.ts, opener: data.opener ?? "" };
+    if (data?.ts) return { ts: data.ts, opener: data.opener ?? "", created: false };
     await new Promise((r) => setTimeout(r, 500));
   }
   return null;
@@ -183,7 +183,7 @@ async function refreshTopPost(ctx: Ctx, thread: { ts: string; opener: string }) 
 
 async function onChatMessage(ctx: Ctx, row: { id: string; body: string; created_by: string }) {
   const { data: players } = await ctx.db.from("players").select("name");
-  const names = (players ?? []).map((p) => p.name as string);
+  const names = ((players ?? []) as { name: string }[]).map((p) => p.name);
   // Daily poll, news topics and other bots never open the thread or ping anyone
   if (!names.includes(row.created_by)) return "bot message";
   if (!(await claim(ctx, `chat:${row.id}`, "chat", row.created_by))) return "already handled";
@@ -228,8 +228,9 @@ async function onGame(ctx: Ctx, key: string, player: string, gameId: string) {
   if (!(await claim(ctx, key, "game", player))) return "already handled";
   const thread = await ensureThread(ctx, `🎮 ${esc(player)} kicked off with ${esc(GAME_NAMES[gameId] ?? gameId)}`);
   if (!thread) return "no thread";
-  await refreshTopPost(ctx, thread);
-  return "top post updated";
+  // A brand-new post already has today's numbers
+  if (!thread.created) await refreshTopPost(ctx, thread);
+  return thread.created ? "top post created" : "top post updated";
 }
 
 Deno.serve(async (req) => {
