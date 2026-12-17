@@ -19,6 +19,8 @@ import { byName } from "@/lib/byName";
 import { shrinkPhoto, readPastedImage, pastedImageFile, readDroppedImage, droppedImageFile, looksLikeImageDrag, type ChatPhoto } from "@/lib/chatImage";
 import { ChatMessageActions, ChatDropHint } from "@/components/ChatMessageActions";
 import { useIsAdmin } from "@/hooks/usePlayer";
+import { EmojiPicker } from "@/components/EmojiPicker";
+import { CameraIcon } from "@/components/HandCameraIcon";
 import { useChatScroll } from "@/hooks/useChatScroll";
 
 /**
@@ -87,6 +89,19 @@ export function ChatTile({
       .then(setPhoto, (err: Error) => setPhotoNote(err.message || "Couldn't read that image"))
       .finally(() => setBusy(false));
   };
+  // The camera button: pick (or take) a photo, shrunk first, like on the Play page
+  const fileRef = useRef<HTMLInputElement>(null);
+  const pickFile = (file?: File) => {
+    if (!file || !onSendImage) return;
+    setPhotoNote("");
+    setBusy(true);
+    shrinkPhoto(file)
+      .then(setPhoto, (err: Error) => setPhotoNote(err.message || "Couldn't read that photo"))
+      .finally(() => {
+        setBusy(false);
+        if (fileRef.current) fileRef.current.value = "";
+      });
+  };
   // Drag an image anywhere on the tile (from your computer, a browser, Slack…) to share it
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -137,6 +152,21 @@ export function ChatTile({
     setEditing(null);
     setDraft("");
     setPhotoNote("");
+  };
+  // An emoji from the picker goes where the cursor is (or at the end), then the cursor sits after it
+  const insertEmoji = (emoji: string) => {
+    const el = inputRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? draft.length;
+    const next = (draft.slice(0, start) + emoji + draft.slice(end)).slice(0, CHAT_MAX_LEN);
+    if (next === draft) return;
+    setDraft(next);
+    notify();
+    const at = Math.min(start + emoji.length, next.length);
+    setTimeout(() => {
+      el?.focus();
+      el?.setSelectionRange(at, at);
+    }, 0);
   };
   const insertMention = (name: string) => {
     setDraft((d) => d.replace(/@([\p{L}\d'-]*)$/u, `@${name} `).slice(0, CHAT_MAX_LEN));
@@ -346,6 +376,23 @@ export function ChatTile({
             setDraft("");
           }}
         >
+          {/* Share a photo (it goes when the chat clears), and the emoji picker, like on the Play page */}
+          {onSendImage && (
+            <>
+              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={busy || !!editing}
+                aria-label="Share a photo"
+                title="Share a photo (it goes when the chat clears)"
+                className="flex w-[clamp(38px,2.7vw,52px)] shrink-0 items-center justify-center self-stretch rounded-lg border border-input bg-background text-primary transition-colors hover:bg-accent disabled:opacity-40"
+              >
+                <CameraIcon weight={3} className="h-[60%] w-[60%]" />
+              </button>
+            </>
+          )}
+          <EmojiPicker onPick={insertEmoji} disabled={busy} className="h-auto w-[clamp(38px,2.7vw,52px)] self-stretch rounded-lg" />
           <input
             ref={inputRef}
             autoFocus

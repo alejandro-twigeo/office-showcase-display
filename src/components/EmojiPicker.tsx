@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Smile } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 /** The office's go-to emojis: a small grid, no library needed */
-export const CHAT_EMOJIS = [
+const CHAT_EMOJIS = [
   "😂", "😅", "😍", "🥳", "😎", "🤔", "😬", "🙈",
   "👍", "👏", "🙌", "💪", "🔥", "🎉", "❤️", "💯",
   "☕", "🍕", "🍻", "🎵", "⚽", "🏆", "👀", "🫡",
@@ -14,7 +15,16 @@ export const CHAT_EMOJIS = [
  * Emoji button for the chat box. It stays open so you can add a few in a row;
  * `onPick` puts each one in the message.
  */
-export function EmojiPicker({ onPick, disabled }: { onPick: (emoji: string) => void; disabled?: boolean }) {
+export function EmojiPicker({
+  onPick,
+  disabled,
+  className,
+}: {
+  onPick: (emoji: string) => void;
+  disabled?: boolean;
+  /** Overrides for the button (size, corners), e.g. to match the dashboard chat box */
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -22,12 +32,12 @@ export function EmojiPicker({ onPick, disabled }: { onPick: (emoji: string) => v
         <Button
           type="button"
           variant="outline"
-          className="h-10 w-10 shrink-0 p-0 text-primary"
+          className={cn("h-10 w-10 shrink-0 p-0 text-primary", className)}
           disabled={disabled}
           aria-label="Add an emoji"
           title="Add an emoji"
         >
-          <Smile className="h-5 w-5" />
+          <Smile className="h-[55%] w-[55%]" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
