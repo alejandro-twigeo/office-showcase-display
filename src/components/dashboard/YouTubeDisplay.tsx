@@ -272,6 +272,20 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
     [enableSound]
   );
 
+  // "Live for everyone": the first time the music sounds on this screen, a bubble under the Mute button
+  // says so and offers both ways out (pause for all, or mute just here). Once per page load.
+  const [liveHint, setLiveHint] = useState(false);
+  const liveHintShownRef = useRef(false);
+  const liveHintTimer = useRef<ReturnType<typeof setTimeout>>();
+  const showLiveHint = useCallback(() => {
+    if (liveHintShownRef.current || mutedForMeRef.current) return;
+    liveHintShownRef.current = true;
+    setLiveHint(true);
+    clearTimeout(liveHintTimer.current);
+    liveHintTimer.current = setTimeout(() => setLiveHint(false), 15_000);
+  }, []);
+  useEffect(() => () => clearTimeout(liveHintTimer.current), []);
+
   // Briefly spotlight a video when someone adds it to the queue
   const [spotlight, setSpotlight] = useState<(typeof queue)[number] | null>(null);
   const seenQueueIdsRef = useRef(new Set<string>());
@@ -421,7 +435,10 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
             } else if (event.data === 1) {
               reportDuration();
               // Playing out loud on this screen: the Play page keeps it going in its top bar
-              if (!mutedRef.current) setMusicOn(true);
+              if (!mutedRef.current) {
+                setMusicOn(true);
+                showLiveHint();
+              }
             } else if (event.data === 2 && !pausedRef.current) {
               // Only the shared Pause button pauses the music, not a single screen
               playerRef.current?.playVideo();
@@ -610,6 +627,69 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
                 Turn sound on
               </button>
             )}
+            {/* Mute for me: top right over the video, this screen only */}
+            <div className="absolute right-[clamp(8px,0.7vw,14px)] top-[clamp(8px,0.7vw,14px)] z-20 flex flex-col items-end">
+              <button
+                type="button"
+                onClick={(e) => {
+                  setLiveHint(false);
+                  toggleMuteForMe(e);
+                }}
+                aria-pressed={mutedForMe}
+                title={
+                  mutedForMe
+                    ? "Muted on this screen only. Click to hear the shared music again."
+                    : "The music is shared: anyone with the dashboard open hears it. This mutes it on this screen only."
+                }
+                className={`flex items-center gap-[0.4em] rounded-full py-[0.35em] pl-[0.7em] pr-[0.9em] text-[clamp(12px,0.85vw,18px)] font-semibold shadow-[0_10px_30px_-12px_rgba(0,0,0,0.45)] transition-colors ${
+                  mutedForMe ? "bg-primary text-primary-foreground" : "bg-[hsl(var(--card))] text-primary [@media(hover:hover)]:hover:bg-[hsl(var(--card))]/90"
+                } ${liveHint ? "ring-2 ring-primary ring-offset-2 ring-offset-transparent" : ""}`}
+              >
+                {mutedForMe ? <Volume2 className="h-[1.1em] w-[1.1em] shrink-0" /> : <VolumeX className="h-[1.1em] w-[1.1em] shrink-0" />}
+                {mutedForMe ? "Unmute" : "Mute for me"}
+              </button>
+              {/* Live for everyone: points up at the button, with both ways out */}
+              {liveHint && !mutedForMe && (
+                <div
+                  role="status"
+                  className="relative mt-[0.7em] w-[min(19em,calc(100vw-2rem))] rounded-[clamp(10px,0.8vw,16px)] bg-[hsl(var(--card))] p-[0.8em] text-left text-[clamp(12px,0.85vw,18px)] shadow-[0_14px_36px_-12px_rgba(0,0,0,0.5)] animate-in fade-in slide-in-from-top-2 duration-300"
+                >
+                  {/* the little arrow up to the button */}
+                  <span className="absolute -top-[0.4em] right-[1.6em] h-[0.8em] w-[0.8em] rotate-45 bg-[hsl(var(--card))]" />
+                  <div className="flex items-start gap-[0.5em]">
+                    <p className="min-w-0 flex-1 leading-snug">
+                      <span className="font-semibold">This music is live for everyone.</span>{" "}
+                      <span className="text-muted-foreground">Anyone with the dashboard open hears it. Pause it for all, or mute it just for you.</span>
+                    </p>
+                    <button type="button" onClick={() => setLiveHint(false)} aria-label="Close" className="-mr-[0.2em] -mt-[0.2em] shrink-0 rounded-full p-[0.2em] text-muted-foreground hover:bg-foreground/[0.06]">
+                      <X className="h-[1em] w-[1em]" />
+                    </button>
+                  </div>
+                  <div className="mt-[0.7em] flex gap-[0.5em]">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        setLiveHint(false);
+                        toggleMuteForMe(e);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-[0.35em] rounded-full bg-primary py-[0.4em] font-semibold text-primary-foreground"
+                    >
+                      <VolumeX className="h-[1em] w-[1em]" /> Mute for me
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        setLiveHint(false);
+                        if (!paused) togglePause(e);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-[0.35em] rounded-full border border-primary/35 py-[0.4em] font-semibold text-primary"
+                    >
+                      <Pause className="h-[0.9em] w-[0.9em] fill-current" /> Pause for all
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
             {/* Paused for everyone: say so, and by whom */}
             {paused && (
               <div className="absolute inset-0 z-[5] flex items-center justify-center rounded-[clamp(10px,0.9vw,18px)] bg-black/25 animate-in fade-in duration-300">
@@ -643,7 +723,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
             {spotlight && (
               <div
                 key={spotlight.id}
-                className="absolute left-[clamp(8px,0.7vw,14px)] top-[clamp(8px,0.7vw,14px)] z-10 flex max-w-[80%] items-center gap-[0.6em] rounded-full bg-[hsl(var(--card))] py-[0.35em] pl-[0.35em] pr-[1em] text-[clamp(12px,0.85vw,18px)] shadow-[0_10px_30px_-12px_rgba(0,0,0,0.45)] animate-in fade-in slide-in-from-top-2 duration-500"
+                className="absolute left-[clamp(8px,0.7vw,14px)] top-[clamp(8px,0.7vw,14px)] z-10 flex max-w-[62%] items-center gap-[0.6em] rounded-full bg-[hsl(var(--card))] py-[0.35em] pl-[0.35em] pr-[1em] text-[clamp(12px,0.85vw,18px)] shadow-[0_10px_30px_-12px_rgba(0,0,0,0.45)] animate-in fade-in slide-in-from-top-2 duration-500"
               >
                 {spotlight.thumbnail_url && <img src={spotlight.thumbnail_url} alt="" className="h-[2.2em] aspect-video shrink-0 rounded-full object-cover" />}
                 <span className="min-w-0 truncate">
@@ -655,21 +735,6 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
                 </span>
               </div>
             )}
-          </div>
-        )}
-
-        {/* Small screens: the shared music, and a way to mute it just here */}
-        {currentVideo && (
-          <div className="flex lg:hidden items-center gap-2 text-[11px] text-muted-foreground">
-            <span className="min-w-0 flex-1">Shared music: anyone with the dashboard open hears it.</span>
-            <button
-              type="button"
-              onClick={toggleMuteForMe}
-              className="flex shrink-0 items-center gap-1 rounded-full border border-primary/35 px-2.5 py-1 font-semibold text-primary"
-            >
-              {mutedForMe ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-              {mutedForMe ? "Unmute" : "Mute for me"}
-            </button>
           </div>
         )}
 
@@ -743,21 +808,6 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
               </div>
             ) : (
               <div className="flex shrink-0 gap-[clamp(4px,0.4vw,8px)]">
-                {/* Just this screen: the music is shared, anyone with the dashboard open hears it */}
-                <button
-                  type="button"
-                  onClick={toggleMuteForMe}
-                  aria-pressed={mutedForMe}
-                  title={
-                    mutedForMe
-                      ? "Muted on this screen only. Click to hear the shared music again."
-                      : "The music is shared: anyone with the dashboard open hears it. This mutes it on this screen only."
-                  }
-                  className={`${ctrlBase} border px-[0.7em] ${mutedForMe ? "border-primary bg-primary/[0.1] text-primary" : "border-primary/35 text-primary [@media(hover:hover)]:hover:bg-primary/[0.08]"}`}
-                >
-                  {mutedForMe ? <Volume2 className="h-[50%] w-auto shrink-0" /> : <VolumeX className="h-[50%] w-auto shrink-0" />}
-                  {mutedForMe ? "Unmute" : "Mute for me"}
-                </button>
                 {/* ⏸ / ▶ for everyone */}
                 <button
                   type="button"
