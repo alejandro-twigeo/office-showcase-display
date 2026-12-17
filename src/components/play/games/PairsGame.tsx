@@ -6,6 +6,8 @@ import { useMinigameTodayScore, useSubmitMinigameScore, todayDate, dateSeed, see
 import { useMinigameSettings } from '@/hooks/useMinigameSettings';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { CheckCircle, Clock } from 'lucide-react';
+import { ReadyCover } from '../ReadyCover';
+import { useMinigameAttempt } from '@/hooks/useMinigameAttempt';
 
 /** Tiny vibration on phones that support it; silently does nothing elsewhere. */
 const buzz = (pattern: number | number[]) => {
@@ -41,25 +43,38 @@ export function PairsGame({ playerName, roundId }: PairsGameProps) {
   const [revealed, setRevealed] = useState<number[]>([]);
   const [matched, setMatched] = useState<Set<number>>(new Set());
   const [moves, setMoves] = useState(0);
-  const [startTime, setStartTime] = useState<number | null>(null);
-  const [elapsed, setElapsed] = useState(0);
   const [done, setDone] = useState(false);
   const [shaking, setShaking] = useState<number[]>([]);
   const [justMatched, setJustMatched] = useState<number[]>([]);
   const [finalScore, setFinalScore] = useState<number | null>(null);
   const lockRef = useRef(false);
-  const timerRef = useRef<ReturnType<typeof setInterval>>();
 
+  // Start, pause when you leave, resume where you were. The clock only counts time with the cards open.
+  const attempt = useMinigameAttempt<{ matched?: number[]; moves?: number }>(GAME_ID, playerName, roundId, deviceId);
+  const elapsed = attempt.elapsedSec;
+  const covered = !done && attempt.status !== 'running';
+
+  // Coming back to a game you started: the pairs you found stay found, the move count carries on
   useEffect(() => {
-    if (startTime && !done) {
-      timerRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - startTime) / 1000)), 1000);
-      return () => clearInterval(timerRef.current);
-    }
-  }, [startTime, done]);
+    const saved = attempt.savedProgress;
+    if (!saved) return;
+    if (Array.isArray(saved.matched)) setMatched(new Set(saved.matched));
+    if (typeof saved.moves === 'number') setMoves(saved.moves);
+  }, [attempt.savedProgress]);
+
+  // Save found pairs and moves as you go
+  const saveProgress = attempt.saveProgress;
+  useEffect(() => {
+    if (attempt.status === 'running') saveProgress({ matched: [...matched], moves });
+  }, [matched, moves, attempt.status, saveProgress]);
+
+  // Leaving turns any open, unmatched cards back over
+  useEffect(() => {
+    if (covered) setRevealed([]);
+  }, [covered]);
 
   const handleFlip = async (idx: number) => {
-    if (lockRef.current || matched.has(idx) || revealed.includes(idx)) return;
-    if (!startTime) setStartTime(Date.now());
+    if (covered || lockRef.current || matched.has(idx) || revealed.includes(idx)) return;
 
     const newRevealed = [...revealed, idx];
     setRevealed(newRevealed);
@@ -86,7 +101,7 @@ export function PairsGame({ playerName, roundId }: PairsGameProps) {
         // Check win
         if (newMatched.size === tiles.length) {
           setDone(true);
-          const time = Math.floor((Date.now() - (startTime ?? Date.now())) / 1000);
+          const time = attempt.finish();
           const totalMoves = moves + 1;
           const timeScore = Math.round(settings.pairs_max_points / (1 + time / settings.pairs_time_param));
           const movePenalty = Math.max(0, (totalMoves - EMOJIS.length) * settings.pairs_move_penalty); // one move per pair is perfect
@@ -154,7 +169,7 @@ export function PairsGame({ playerName, roundId }: PairsGameProps) {
         </div>
       </CardHeader>
       <CardContent className={`relative ${isMobile ? 'px-2' : 'px-3'}`}>
-        <div className={`grid grid-cols-4 gap-2 w-full ${isMobile ? '' : 'max-w-md lg:max-w-[22rem] mx-auto'}`}>
+        <div className={`grid grid-cols-4 gap-2 w-full ${isMobile ? '' : 'max-w-md lg:max-w-[22rem] mx-auto'} ${covered ? 'invisible' : ''}`}>
           {tiles.map((emoji, i) => {
             const isMatched = matched.has(i);
             const isOpen = revealed.includes(i) || isMatched;
@@ -180,6 +195,16 @@ export function PairsGame({ playerName, roundId }: PairsGameProps) {
             );
           })}
         </div>
+
+        {covered && (
+          <ReadyCover
+            status={attempt.status}
+            rules="Flip two cards at a time and find all 10 pairs. Fewer moves, more points."
+            elapsedSec={elapsed}
+            onStart={attempt.start}
+            onResume={attempt.resume}
+          />
+        )}
 
         {done && (
           <div className="absolute inset-0 flex items-center justify-center bg-background/85 animate-in fade-in duration-500">
