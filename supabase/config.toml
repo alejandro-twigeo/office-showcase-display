@@ -16,3 +16,5 @@ verify_jwt = false
 verify_jwt = false
 [functions.youtube-mix]
 verify_jwt = false
+[functions.slack-notify]
+verify_jwt = false
