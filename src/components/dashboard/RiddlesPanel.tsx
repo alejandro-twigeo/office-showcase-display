@@ -5,9 +5,9 @@ import { Card } from "@/components/ui/card";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 import { AvatarStack } from "@/components/AvatarStack";
 import { useRounds } from "@/hooks/useRounds";
-import { useMinigameLeaderboardRound, todayDate, dateSeed } from "@/hooks/useMinigameScore";
+import { useMinigameLeaderboardRound } from "@/hooks/useMinigameScore";
 import { useOfficeActivity, TEAM_RIDDLE_CLUE_AT, weekIndex } from "@/hooks/useOfficeActivity";
-import { RIDDLES } from "@/lib/riddles";
+import { riddleForRound } from "@/lib/riddleOfTheDay";
 import { teamRiddleForWeek } from "@/lib/teamRiddles";
 import { ACTIONABLE } from "@/hooks/useMe";
 
@@ -46,7 +46,7 @@ function DailyRiddleCard() {
   const { activeRound } = useRounds();
   const roundId = activeRound?.id;
   // Same pick as the phone game, so the TV and phones show the same riddle
-  const riddle = RIDDLES[dateSeed(`${roundId ?? todayDate()}-riddle`) % RIDDLES.length];
+  const riddle = riddleForRound(activeRound, roundId);
   const { data: scores = [] } = useMinigameLeaderboardRound("riddle", roundId);
   const { right, total, solvers } = useMemo(() => {
     const byPlayer = new Map<string, boolean>();

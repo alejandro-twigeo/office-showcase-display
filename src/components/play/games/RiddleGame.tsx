@@ -7,12 +7,12 @@ import {
   useMinigameTodayScore,
   useSubmitMinigameScore,
   useMinigameLeaderboardRound,
-  todayDate,
-  dateSeed,
 } from '@/hooks/useMinigameScore';
 import { useMinigameAttempt } from '@/hooks/useMinigameAttempt';
 import { ChallengeColleague } from '../ChallengeColleague';
 import { RIDDLES, isRightAnswer } from '@/lib/riddles';
+import { riddleForRound } from '@/lib/riddleOfTheDay';
+import { useRounds } from '@/hooks/useRounds';
 import { buzz } from '@/lib/haptics';
 import { CheckCircle2, XCircle, Lightbulb } from 'lucide-react';
 
@@ -60,8 +60,10 @@ export function RiddleGame({ playerName, roundId }: RiddleGameProps) {
   const { data: allScores = [] } = useMinigameLeaderboardRound(GAME_ID, roundId);
   const submitScore = useSubmitMinigameScore();
 
-  const riddleIndex = useMemo(() => dateSeed(`${roundId ?? todayDate()}-riddle`) % RIDDLES.length, [roundId]);
-  const riddle = RIDDLES[riddleIndex];
+  const { rounds } = useRounds();
+  const round = rounds.find((r) => r.id === roundId) ?? null;
+  const riddle = useMemo(() => riddleForRound(round, roundId), [round, roundId]);
+  const riddleIndex = RIDDLES.indexOf(riddle);
 
   const [guess, setGuess] = useState('');
   const [misses, setMisses] = useState<string[]>([]);
