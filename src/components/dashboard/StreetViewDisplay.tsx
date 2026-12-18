@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Binoculars, Brain, CheckCircle2, XCircle } from "lucide-react";
 import { useRounds } from "@/hooks/useRounds";
-import { useMinigameLeaderboardRound, todayDate, dateSeed } from "@/hooks/useMinigameScore";
-import { RIDDLES } from "@/lib/riddles";
+import { useMinigameLeaderboardRound } from "@/hooks/useMinigameScore";
+import { riddleForRound } from "@/lib/riddleOfTheDay";
 import { JoinCard } from "./JoinCard";
 import { useActiveLocation } from "@/hooks/useActiveLocation";
 import { RotatingLeaderboard } from "./RotatingLeaderboard";
@@ -104,7 +104,7 @@ function RiddleCard({ fillHeight }: { fillHeight: boolean }) {
   const { activeRound } = useRounds();
   const roundId = activeRound?.id;
   // Same pick as the phone game, so the TV and phones show the same riddle
-  const riddle = RIDDLES[dateSeed(`${roundId ?? todayDate()}-riddle`) % RIDDLES.length];
+  const riddle = riddleForRound(activeRound, roundId);
   const { data: scores = [] } = useMinigameLeaderboardRound("riddle", roundId);
 
   const { right, wrong } = useMemo(() => {
