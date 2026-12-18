@@ -10,7 +10,7 @@ describe('riddleForRound', () => {
     expect(seen.size).toBe(RIDDLES.length);
   });
   it('old rounds keep their old pick', () => {
-    const r = { id: 'abc', round_number: 7, created_at: '2026-12-18T07:00:00Z' };
+    const r = { id: 'abc', round_number: 7, created_at: '2026-12-17T07:00:00Z' };
     expect(riddleForRound(r)).toEqual(riddleForRound(null, 'abc'));
   });
 });

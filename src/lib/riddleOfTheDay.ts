@@ -1,8 +1,8 @@
 import { dateSeed, seededRandom, todayDate } from '@/hooks/useMinigameScore';
 import { RIDDLES, type Riddle } from './riddles';
 
-/** Rounds created from this moment (midnight Stockholm, 19 Dec 2026) use the no-repeat order. */
-const NO_REPEAT_FROM = '2026-12-18T23:00:00Z';
+/** Rounds created from this moment (midnight Stockholm, 18 Dec 2026) use the no-repeat order. */
+const NO_REPEAT_FROM = '2026-12-17T23:00:00Z';
 
 /** Fixed shuffled order of the list, the same on every device. */
 const RIDDLE_ORDER: number[] = (() => {
