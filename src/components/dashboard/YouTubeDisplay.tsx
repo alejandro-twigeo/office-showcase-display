@@ -66,6 +66,8 @@ export const positionOf = (s: ClockSong | null | undefined) =>
     : s?.current_time_seconds ?? 0;
 const SYNC_EVERY_MS = 10_000;
 const MAX_DRIFT_S = 3;
+/** A stored song length this far off the real video's length gets corrected */
+const DURATION_SLACK_S = 3;
 
 const ytAPIReadyCallbacks: Array<() => void> = [];
 let ytAPILoaded = false;
@@ -195,18 +197,23 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
   // Paused or not, for the player's callbacks
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  // Tell the server how long the song is, once per song, as soon as the player knows
+  // Tell the server how long the song really is, once per song, as soon as the player knows.
+  // Songs from YouTube's Mix come with a length read off YouTube's page, which can be wrong: if the
+  // real video is shorter, the clock would leave every screen on YouTube's end screen until the
+  // wrong length ran out. So the player's own length corrects it (migration 20261221110000).
   const durationSentFor = useRef<string | null>(null);
   const reportDuration = useCallback(() => {
     const p = playerRef.current;
     const song = clockRef.current;
-    if (!p || !song || song.duration_seconds || durationSentFor.current === song.id) return;
+    if (!p || !song || durationSentFor.current === song.id) return;
     const d = Math.round(p.getDuration?.() ?? 0);
-    if (d > 0) {
-      durationSentFor.current = song.id;
-      tvRpc("tv_set_duration", { p_id: song.id, p_seconds: d });
-    }
-  }, []);
+    if (d <= 0) return;
+    durationSentFor.current = song.id;
+    if (song.duration_seconds && Math.abs(song.duration_seconds - d) <= DURATION_SLACK_S) return;
+    tvRpc("tv_set_duration", { p_id: song.id, p_seconds: d })
+      .then(() => tvRpc("music_catch_up", {}))
+      .then(refreshQueue, refreshQueue);
+  }, [refreshQueue]);
   const pendingVideoIdRef = useRef<string | undefined>(undefined);
   // True when the TV browser refused to autoplay with sound and we fell back to muted
   const [soundBlocked, setSoundBlocked] = useState(false);
@@ -311,6 +318,8 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
   const handleVideoEnd = useCallback(async () => {
     if (hasAdvancedRef.current) return;
     hasAdvancedRef.current = true;
+    // The video ended here: make sure the server knows its real length, so the clock can move on
+    reportDuration();
     try {
       await tvRpc("music_catch_up", {});
     } catch {
@@ -319,7 +328,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
       hasAdvancedRef.current = false;
       refreshQueue();
     }
-  }, [refreshQueue]);
+  }, [refreshQueue, reportDuration]);
 
   // Keep currentVideoIdRef in sync so the stale-closure-safe callback always has the latest id
   useEffect(() => {

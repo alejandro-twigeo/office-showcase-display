@@ -18,6 +18,8 @@ import { botColour } from "@/lib/botColour";
 import { byName } from "@/lib/byName";
 import { shrinkPhoto, readPastedImage, pastedImageFile, readDroppedImage, droppedImageFile, looksLikeImageDrag, type ChatPhoto } from "@/lib/chatImage";
 import { ChatMessageActions, ChatDropHint } from "@/components/ChatMessageActions";
+import { ChatReactionChips } from "@/components/ChatReactions";
+import { useChatReactions } from "@/hooks/useChatReactions";
 import { useIsAdmin } from "@/hooks/usePlayer";
 import { EmojiPicker } from "@/components/EmojiPicker";
 import { CameraIcon } from "@/components/HandCameraIcon";
@@ -181,6 +183,9 @@ export function ChatTile({
   const isMe = (n: string) => !!me && n.trim().toLowerCase() === me.trim().toLowerCase();
   // Someone writing (on a phone or a laptop): small orange dots at the bottom right
   const { typing, notify, stop } = useChatTyping(me);
+  // Emoji reactions: everyone sees them on the TV; logged-in laptops can react too
+  const { forMessage, toggle: toggleReaction } = useChatReactions(me ?? null);
+  const react = (messageId: string) => (emoji: string) => toggleReaction.mutate({ messageId, emoji });
   // Something to talk about: today's news, one headline at a time, with its link
   const topic = useNewsTopic();
 
@@ -267,9 +272,17 @@ export function ChatTile({
                     if (editing?.id === m.id) cancelEdit();
                     onDelete?.(m.id);
                   }}
+                  onReact={me ? react(m.id) : undefined}
+                  side={mine ? "right" : "left"}
                   className="text-[0.95em]"
                 />
               </div>
+              <ChatReactionChips
+                reactions={forMessage(m.id)}
+                onReact={me ? react(m.id) : undefined}
+                side={mine ? "right" : "left"}
+                className={mine ? "pr-[2.65em]" : "pl-[2.65em]"}
+              />
               {lastOfRun && (
                 <span className={`mt-[0.3em] text-muted-foreground text-[0.72em] ${mine ? "pr-[2.65em]" : "pl-[2.65em]"}`}>
                   <span className="font-medium text-foreground/75">{mine ? "You" : m.created_by}</span> · {chatAgo(m.created_at, now)}

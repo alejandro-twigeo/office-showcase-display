@@ -3,17 +3,11 @@ import { Smile } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-
-/** The office's go-to emojis: a small grid, no library needed */
-const CHAT_EMOJIS = [
-  "😂", "😅", "😍", "🥳", "😎", "🤔", "😬", "🙈",
-  "👍", "👏", "🙌", "💪", "🔥", "🎉", "❤️", "💯",
-  "☕", "🍕", "🍻", "🎵", "⚽", "🏆", "👀", "🫡",
-];
+import { FullEmojiPicker } from "@/components/FullEmojiPicker";
 
 /**
- * Emoji button for the chat box. It stays open so you can add a few in a row;
- * `onPick` puts each one in the message.
+ * Emoji button for the chat box: every emoji, with search and your most used at the top.
+ * It stays open so you can add a few in a row; `onPick` puts each one in the message.
  */
 export function EmojiPicker({
   onPick,
@@ -43,26 +37,12 @@ export function EmojiPicker({
       <PopoverContent
         side="top"
         align="start"
-        className="w-auto p-2"
+        className="w-auto overflow-hidden p-0"
         // Keep the cursor in the message box, not on the popover
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
-        <div className="grid grid-cols-8 gap-0.5">
-          {CHAT_EMOJIS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              // Don't steal focus from the message box, so the cursor stays where it was
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onPick(emoji)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-xl transition-transform hover:scale-110 hover:bg-primary/10"
-              aria-label={`Add ${emoji}`}
-            >
-              {emoji}
-            </button>
-          ))}
-        </div>
+        <FullEmojiPicker onPick={onPick} />
       </PopoverContent>
     </Popover>
   );
