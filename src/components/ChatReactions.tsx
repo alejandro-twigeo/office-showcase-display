@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { SmilePlus } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { quickEmojis, remember, firstEmoji } from "@/components/ReactionBar";
+import { quickEmojis, remember } from "@/components/ReactionBar";
+import { FullEmojiPicker } from "@/components/FullEmojiPicker";
 import type { ReactionSummary } from "@/hooks/useChatReactions";
 
 /**
  * The react button next to a chat bubble (like iMessage's tapback): it opens a little pill of
- * your most used emojis, and "…" lets you type any other. Picking one you already gave takes it back.
+ * your most used emojis, and "…" opens every emoji (with search). Picking one you already gave takes it back.
  */
 export function ChatReactPicker({
   onReact,
@@ -19,15 +20,11 @@ export function ChatReactPicker({
   onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpenState] = useState(false);
-  const [typing, setTyping] = useState(false);
-  const [typed, setTyped] = useState("");
+  const [all, setAll] = useState(false);
   const setOpen = (o: boolean) => {
     setOpenState(o);
     onOpenChange?.(o);
-    if (!o) {
-      setTyping(false);
-      setTyped("");
-    }
+    if (!o) setAll(false);
   };
   const react = (e: string) => {
     remember(e);
@@ -51,47 +48,35 @@ export function ChatReactPicker({
         side="top"
         align={side === "right" ? "end" : "start"}
         sideOffset={6}
-        className="w-auto rounded-full p-1 shadow-lg"
+        className={`w-auto overflow-hidden p-0 shadow-lg ${all ? "rounded-lg" : "rounded-full"}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-0.5">
-          {quickEmojis().map((e) => (
-            <button
-              key={e}
-              type="button"
-              onClick={() => react(e)}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-xl transition-transform hover:scale-125 hover:bg-primary/10"
-              aria-label={`React ${e}`}
-            >
-              {e}
-            </button>
-          ))}
-          {typing ? (
-            <input
-              autoFocus
-              value={typed}
-              onChange={(ev) => {
-                const e = firstEmoji(ev.target.value);
-                if (e) react(e);
-                else setTyped(ev.target.value.slice(-4));
-              }}
-              onKeyDown={(ev) => ev.key === "Escape" && setOpen(false)}
-              placeholder="any 😀"
-              aria-label="Type any emoji"
-              className="mx-1 h-8 w-[5em] rounded-full border border-border bg-background px-2 text-sm outline-none focus:border-primary"
-            />
-          ) : (
+        {all ? (
+          <FullEmojiPicker onPick={react} />
+        ) : (
+          <div className="flex items-center gap-0.5 p-1">
+            {quickEmojis().map((e) => (
+              <button
+                key={e}
+                type="button"
+                onClick={() => react(e)}
+                className="flex h-9 w-9 items-center justify-center rounded-full text-xl transition-transform hover:scale-125 hover:bg-primary/10"
+                aria-label={`React ${e}`}
+              >
+                {e}
+              </button>
+            ))}
             <button
               type="button"
-              onClick={() => setTyping(true)}
+              onClick={() => setAll(true)}
               className="flex h-9 w-9 items-center justify-center rounded-full font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label="Another emoji"
-              title="Another emoji"
+              aria-label="All emojis"
+              title="All emojis"
             >
               …
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -116,7 +101,7 @@ export function ChatReactionChips({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`relative z-[1] -mt-[0.45em] flex flex-wrap gap-[0.25em] ${side === "right" ? "justify-end" : ""} ${className}`}
+      className={`relative z-[1] -mt-[0.3em] flex flex-wrap gap-[0.25em] ${side === "right" ? "justify-end" : ""} ${className}`}
     >
       {reactions.map((r) => (
         <button

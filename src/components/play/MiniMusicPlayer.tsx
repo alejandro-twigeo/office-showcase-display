@@ -36,6 +36,13 @@ function Mini({ song, onOpen }: { song: YouTubeVideo; onOpen?: () => void }) {
   // A song ended here: let the server move the queue on by the clock, then read it again
   const songOver = useCallback(async () => {
     try {
+      // The video really ended here: if the stored length is off (Mix songs), correct it first,
+      // or the clock waits for the wrong length on YouTube's end screen
+      const s = clockRef.current;
+      const real = Math.round(playerRef.current?.getDuration?.() ?? 0);
+      if (s?.id && real > 0 && (!s.duration_seconds || Math.abs(s.duration_seconds - real) > 3)) {
+        await tvRpc("tv_set_duration", { p_id: s.id, p_seconds: real });
+      }
       await tvRpc("music_catch_up", {});
     } catch {
       /* the watchdog tries again */

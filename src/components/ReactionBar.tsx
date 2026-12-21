@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { REACTION_EMOJIS } from "@/hooks/useKudosReactions";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { FullEmojiPicker } from "@/components/FullEmojiPicker";
 
 interface Props {
   reactions: { emoji: string; count: number; names: string[]; mine: boolean }[];
@@ -47,13 +49,12 @@ export function firstEmoji(text: string): string | null {
 
 /**
  * Reactions under a kudos: each emoji with its count, plus a small "＋☺" button so people know
- * they can react. Tapping it opens your most used emojis, and "…" lets you type any other.
+ * they can react. Tapping it opens your most used emojis, and "…" opens every emoji (with search).
  * Tapping one of yours takes it back.
  */
 export function ReactionBar({ reactions, onReact, size = "phone" }: Props) {
   const [picking, setPicking] = useState(false);
-  const [typing, setTyping] = useState(false);
-  const [typed, setTyped] = useState("");
+  const [all, setAll] = useState(false);
   const tv = size === "tv";
   const chip = tv ? "rounded-full px-[0.6em] py-[0.15em] text-[clamp(12px,0.85vw,18px)]" : "rounded-full px-2 py-0.5 text-xs";
 
@@ -61,8 +62,7 @@ export function ReactionBar({ reactions, onReact, size = "phone" }: Props) {
     remember(e);
     onReact?.(e);
     setPicking(false);
-    setTyping(false);
-    setTyped("");
+    setAll(false);
   };
 
   return (
@@ -95,31 +95,22 @@ export function ReactionBar({ reactions, onReact, size = "phone" }: Props) {
               {e}
             </button>
           ))}
-          {typing ? (
-            <input
-              autoFocus
-              value={typed}
-              onChange={(ev) => {
-                const e = firstEmoji(ev.target.value);
-                if (e) react(e);
-                else setTyped(ev.target.value.slice(-4));
-              }}
-              onKeyDown={(ev) => ev.key === "Escape" && setPicking(false)}
-              placeholder="any 😀"
-              aria-label="Type any emoji"
-              className="w-[4.5em] rounded border border-border bg-background px-1 text-[0.9em] outline-none focus:border-primary"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setTyping(true)}
-              className="rounded px-[0.3em] font-semibold leading-none text-muted-foreground hover:text-foreground"
-              aria-label="Another emoji"
-              title="Another emoji"
-            >
-              …
-            </button>
-          )}
+          {/* "…": every emoji, with search */}
+          <Popover open={all} onOpenChange={setAll}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="rounded px-[0.3em] font-semibold leading-none text-muted-foreground hover:text-foreground"
+                aria-label="All emojis"
+                title="All emojis"
+              >
+                …
+              </button>
+            </PopoverTrigger>
+            <PopoverContent side="top" className="w-auto overflow-hidden p-0" onClick={(e) => e.stopPropagation()}>
+              <FullEmojiPicker onPick={react} />
+            </PopoverContent>
+          </Popover>
         </span>
       ) : (
         <button
