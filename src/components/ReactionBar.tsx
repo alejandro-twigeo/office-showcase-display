@@ -12,7 +12,7 @@ interface Props {
 const USAGE_KEY = "reaction-usage";
 
 /** Your most used reactions first (remembered on this device), then the usual six */
-function quickEmojis(): string[] {
+export function quickEmojis(): string[] {
   let usage: Record<string, number> = {};
   try {
     usage = JSON.parse(localStorage.getItem(USAGE_KEY) || "{}");
@@ -25,7 +25,7 @@ function quickEmojis(): string[] {
   return [...new Set([...mine, ...REACTION_EMOJIS])].slice(0, 6);
 }
 
-function remember(emoji: string) {
+export function remember(emoji: string) {
   try {
     const usage = JSON.parse(localStorage.getItem(USAGE_KEY) || "{}");
     usage[emoji] = (usage[emoji] ?? 0) + 1;
@@ -36,7 +36,7 @@ function remember(emoji: string) {
 }
 
 /** The first emoji in what someone typed or pasted, or null if there isn't one */
-function firstEmoji(text: string): string | null {
+export function firstEmoji(text: string): string | null {
   // Split into whole characters, so emojis like 👍🏽 stay in one piece
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const Segmenter = (Intl as any).Segmenter;

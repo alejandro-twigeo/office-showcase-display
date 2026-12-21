@@ -6,6 +6,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useChat, useChatTyping, chatAgo, CHAT_MAX_LEN, PHOTO_ONLY, type ChatMessage } from "@/hooks/useChat";
 import { shrinkPhoto, readPastedImage, pastedImageFile, readDroppedImage, droppedImageFile, looksLikeImageDrag, type ChatPhoto } from "@/lib/chatImage";
 import { ChatMessageActions, ChatDropHint } from "@/components/ChatMessageActions";
+import { ChatReactionChips } from "@/components/ChatReactions";
+import { useChatReactions } from "@/hooks/useChatReactions";
 import { byName } from "@/lib/byName";
 import { CameraIcon } from "@/components/HandCameraIcon";
 import { ImageLightbox } from "@/components/ImageLightbox";
@@ -35,6 +37,9 @@ const mentionQuery = (text: string) => text.match(/@([\p{L}\d'\-]*)$/u)?.[1];
 export function ChatSection({ playerName, fill = false }: { playerName: string; fill?: boolean }) {
   const { messages, images, isLoading, post, postImage, remove, edit, now } = useChat();
   const { typing, notify, stop } = useChatTyping(playerName);
+  // Emoji reactions on messages, like iMessage tapbacks
+  const { forMessage, toggle: toggleReaction } = useChatReactions(playerName || null);
+  const react = (messageId: string) => (emoji: string) => toggleReaction.mutate({ messageId, emoji });
   // Something to talk about: today's news, one headline at a time, with its link
   const topic = useNewsTopic();
   const { data: isAdmin = false } = useIsAdmin();
@@ -279,9 +284,17 @@ export function ChatSection({ playerName, fill = false }: { playerName: string; 
                         if (editing?.id === m.id) cancelEdit();
                         remove.mutate(m.id);
                       }}
+                      onReact={playerName ? react(m.id) : undefined}
+                      side={mine ? "right" : "left"}
                       className="text-sm"
                     />
                   </div>
+                  <ChatReactionChips
+                    reactions={forMessage(m.id)}
+                    onReact={playerName ? react(m.id) : undefined}
+                    side={mine ? "right" : "left"}
+                    className={`text-sm ${mine ? "pr-10" : "pl-10"}`}
+                  />
                   {lastOfRun && (
                     <span className={`mt-1 text-[11px] text-muted-foreground ${mine ? "pr-10" : "pl-10"}`}>
                       <span className="font-medium text-foreground/75">{mine ? "You" : m.created_by}</span> · {chatAgo(m.created_at, now)}

@@ -10,6 +10,7 @@ import { useMinigameAttempt } from '@/hooks/useMinigameAttempt';
 import { supabase } from '@/integrations/supabase/client';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { CheckCircle, X, Loader2 } from 'lucide-react';
+import { fairQuestions } from '@/lib/thisOrThatCheck';
 
 const GAME_ID = 'this_or_that';
 
@@ -68,6 +69,18 @@ function pickFallbackQuestions(seedKey: string): Question[] {
   });
 }
 
+/**
+ * Drop any question that gives its answer away (a year or figure in the question or the options),
+ * then top up from the fallback pool so there are always 5. Same for everyone on the same round.
+ */
+function fairFive(questions: Question[], seedKey: string): Question[] {
+  const fair = fairQuestions(questions);
+  if (fair.length >= 5) return fair.slice(0, 5);
+  const seen = new Set(fair.map((q) => q.prompt));
+  const extra = pickFallbackQuestions(`${seedKey}-top-up`).filter((q) => !seen.has(q.prompt));
+  return [...fair, ...extra].slice(0, 5);
+}
+
 function swapAnswerPositions(questions: Question[], seedKey: string): Question[] {
   const seed = dateSeed(seedKey);
   const rng = seededRandom(seed);
@@ -82,7 +95,7 @@ function swapAnswerPositions(questions: Question[], seedKey: string): Question[]
 function selectRoundQuestions(baseQuestions: Question[], seedKey: string): Question[] {
   const seed = dateSeed(`${seedKey}-questions`);
   const rng = seededRandom(seed);
-  const deduped = [...new Map([...baseQuestions, ...FALLBACK_QUESTIONS].map((q) => [q.prompt, q])).values()];
+  const deduped = [...new Map([...fairQuestions(baseQuestions), ...FALLBACK_QUESTIONS].map((q) => [q.prompt, q])).values()];
   const shuffled = [...deduped].sort(() => rng() - 0.5);
   return swapAnswerPositions(shuffled.slice(0, 5), `${seedKey}-answers`);
 }
@@ -224,7 +237,7 @@ export function ThisOrThatGame({ playerName, roundId }: ThisOrThatGameProps) {
           if (!cancelled) {
             setQuestions(
               roundId
-                ? (cached.questions as unknown as Question[])
+                ? fairFive(cached.questions as unknown as Question[], seedKey)
                 : selectRoundQuestions(cached.questions as unknown as Question[], seedKey)
             );
             setLoading(false);
@@ -241,7 +254,7 @@ export function ThisOrThatGame({ playerName, roundId }: ThisOrThatGameProps) {
 
         if (fnData?.questions && fnData.questions.length >= 5) {
           if (!cancelled) {
-            setQuestions(fnData.questions as Question[]);
+            setQuestions(fairFive(fnData.questions as Question[], seedKey));
             setLoading(false);
           }
           return;
