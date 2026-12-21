@@ -315,13 +315,30 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
 
   // Automatic transitions use only the server clock. A local iframe error or stale
   // "ended" event must never skip the shared song for every other screen.
-  const handleVideoEnd = useCallback(async () => {
+  const handleVideoEnd = useCallback(async (playerEnded = false) => {
     if (hasAdvancedRef.current) return;
     hasAdvancedRef.current = true;
     // The video ended here: make sure the server knows its real length, so the clock can move on
     reportDuration();
     try {
       await tvRpc("music_catch_up", {});
+      // Fallback that needs no new SQL: if the video really is over by the shared clock (measured
+      // against the player's own length, not the stored one, which can be wrong for Mix songs),
+      // move the queue on. A stale or early "ended" fails this check, so it can't skip a song early.
+      // tv_advance_queue only acts if this song is still the one playing, so many screens are fine.
+      const p = playerRef.current;
+      const song = clockRef.current;
+      const realLength = p?.getDuration?.() ?? 0;
+      if (
+        playerEnded &&
+        song?.id &&
+        song.started_at &&
+        !pausedRef.current &&
+        realLength > 0 &&
+        positionOf(song) >= realLength - 2
+      ) {
+        await tvRpc("tv_advance_queue", { p_current: song.id });
+      }
     } catch {
       /* the watchdog below tries again */
     } finally {
@@ -440,7 +457,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
           onStateChange: (event: { data: number }) => {
             // YT.PlayerState: 0 ended, 1 playing, 2 paused
             if (event.data === 0) {
-              handleVideoEnd();
+              handleVideoEnd(true);
             } else if (event.data === 1) {
               reportDuration();
               // Playing out loud on this screen: the Play page keeps it going in its top bar
@@ -505,7 +522,7 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
       if (!p || !playerReadyRef.current) return;
       const state = p.getPlayerState(); // 0 ended, 1 playing, 2 paused, 3 buffering
       if (state === 0) {
-        handleVideoEnd();
+        handleVideoEnd(true);
         return;
       }
       const song = clockRef.current;

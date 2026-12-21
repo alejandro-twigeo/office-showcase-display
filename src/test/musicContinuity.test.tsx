@@ -52,4 +52,12 @@ describe("shared music continuity", () => {
     expect(mocks.rpc.mock.calls.some(([fn]) => fn === "tv_advance_queue")).toBe(false);
     expect(screen.getByRole("region", { name: "Up next music queue" })).toBeInTheDocument();
   });
+  it("moves on when the real video is over by the clock, even if the stored length is too long", async () => {
+    // Mix song stored as 6 minutes, real video is 4 minutes, and 4 minutes have passed
+    mocks.song = { ...mocks.song, duration_seconds: 360, started_at: new Date(Date.now() - 241_000).toISOString() };
+    mount();
+    mocks.rpc.mockClear();
+    await act(async () => { mocks.events.onStateChange({ data: 0 }); });
+    expect(mocks.rpc).toHaveBeenCalledWith("tv_advance_queue", { p_current: "song-1" });
+  });
 });
