@@ -1,5 +1,7 @@
--- Step 10: five people who signed up but weren't on the team list, so they showed without a department.
--- Adds them to the list and puts the department on their profiles. Nothing else changes.
+-- Step 10: departments for the profiles that had none (they showed under Other).
+-- Nothing else changes.
+
+-- 1. Five people who weren't on the team list
 insert into public.people (email, full_name, department, office) values
   ('giacomo@twigeo.com', 'Giacomo Ferrara', 'GM', 'Sweden'),
   ('hewei@twigeo.com', 'Hewei Zhang', 'GM', 'Sweden'),
@@ -9,17 +11,29 @@ insert into public.people (email, full_name, department, office) values
 on conflict (email) do update
   set full_name = excluded.full_name, department = excluded.department, office = excluded.office;
 
--- Their profiles: by login email, or by name for a profile that has no email yet
+-- 2. Every profile without a department, by its name on the dashboard
 update public.players p
-   set department = r.department
-  from public.people r
- where r.email in ('giacomo@twigeo.com', 'hewei@twigeo.com', 'oliver@twigeo.com', 'simonakostadinova@twigeo.com', 'kait@twigeo.com')
-   and (lower(p.email) = r.email
-        or (p.email is null and lower(p.name) in (lower(split_part(r.full_name, ' ', 1)), lower(r.full_name), lower(split_part(r.full_name, ' ', 1) || ' ' || left(split_part(r.full_name, ' ', 2), 1)))));
+   set department = v.department
+  from (values
+    ('Anna', 'GM'),
+    ('Giacomo', 'GM'),
+    ('greg', 'Analytics'),
+    ('Hewei', 'GM'),
+    ('Ingrid', 'Creative'),
+    ('Kait', 'Creative'),
+    ('Lubo', 'Creative'),
+    ('Oliver', 'GM'),
+    ('Rikard', 'Business'),
+    ('Simona D', 'Creative'),
+    ('Simona K', 'GM'),
+    ('Simona Kostadinova', 'GM'),
+    ('Slavena', 'GM'),
+    ('Valentino', 'Creative'),
+    ('Xiu', 'Analytics')
+  ) as v(name, department)
+ where trim(p.name) = v.name
+   and p.department is null;
 
--- Check: all five should show their department
-select p.name, p.office, p.department, p.email
-  from public.players p
- where lower(p.email) in ('giacomo@twigeo.com', 'hewei@twigeo.com', 'oliver@twigeo.com', 'simonakostadinova@twigeo.com', 'kait@twigeo.com')
-    or p.name in ('Giacomo', 'Hewei', 'Oliver', 'Simona K', 'Kait')
- order by p.name;
+-- Check: nobody should be left under (none)
+select coalesce(department, '(none)') as department, string_agg(name, ', ' order by name) as people
+  from public.players group by 1 order by 1;
