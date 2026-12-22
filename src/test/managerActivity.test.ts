@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartDays, countActivity, doneBy, groupOf, peopleOn, rankFor, type RawActivity } from "@/lib/managerActivity";
+import { chartDays, countActivity, doneBy, groupOf, groupsFor, peopleOn, rankFor, without, type RawActivity } from "@/lib/managerActivity";
 import { MIX_BY } from "@/hooks/useYoutubeQueue";
 
 const raw = (r: Partial<RawActivity>): RawActivity => ({ visits: [], minigames: [], wordle: [], guesses: [], votes: [], songs: [], kudos: [], ...r });
@@ -36,7 +36,21 @@ describe("manager activity", () => {
     expect(rankFor(c, "pairs", ["2026-12-18", MON]).map((p) => [p.name, p.times])).toEqual([["Bo", 2], ["Ana", 1]]);
   });
 
+  it("leaves one person out everywhere, and days only they were in on become empty", () => {
+    const s = (player_name: string, date: string) => ({ game_id: "pairs", player_name, date });
+    const c = without(countActivity(raw({ minigames: [s("Bo", MON), s("Ana", MON), s("Ana", "2026-12-19")] })), "Ana");
+    expect([...peopleOn(c, "pairs", MON).keys()]).toEqual(["Bo"]);
+    expect([...peopleOn(c, "visit", MON).keys()]).toEqual(["Bo"]);
+    expect(chartDays("2026-12-18", MON, c)).toEqual(["2026-12-18", MON]);
+  });
+
   it("puts people without a known department under Other", () => {
     expect(groupOf("department", "Gone", new Map())).toBe("Other");
+  });
+
+  it("gives every department its own colour", () => {
+    const colours = groupsFor("department", []).map((g) => g.colour);
+    expect(colours.every(Boolean)).toBe(true);
+    expect(new Set(colours).size).toBe(colours.length);
   });
 });

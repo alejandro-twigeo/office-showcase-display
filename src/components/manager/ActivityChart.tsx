@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ActivityDetail, type Picked } from "@/components/manager/ActivityDetail";
 import type { ManagerActivity, Period } from "@/hooks/useManagerActivity";
+import { usePlayer } from "@/hooks/usePlayer";
 import { compareNames } from "@/lib/byName";
 import {
-  GREY, MAX_PEOPLE, ROWS, VISIT, formatDay, groupOf, groupsFor, peopleOn, weekday,
+  GREY, MAX_PEOPLE, ROWS, VISIT, formatDay, groupOf, groupsFor, peopleOn, weekday, without,
   type ColourBy, type Group,
 } from "@/lib/managerActivity";
 
@@ -52,7 +53,21 @@ interface Ball { row: string; day: string; x: number; y: number; total: number; 
  * One ball per game (or poll, song…) and day. Its size is how many people, its colours are who:
  * by office, department or person. Tap a ball, a day or a name on the left to see the people behind it.
  */
-export function ActivityChart({ data, period, onPeriod }: { data: ManagerActivity; period: Period; onPeriod: (p: Period) => void }) {
+export function ActivityChart({ data: all, period, onPeriod }: { data: ManagerActivity; period: Period; onPeriod: (p: Period) => void }) {
+  // "Exclude <you>": the chart and the people next to it, as if you hadn't been there
+  const me = usePlayer().player?.name;
+  const [excludeMe, setExcludeMe] = useState(false);
+  const data = useMemo(() => {
+    if (!excludeMe || !me) return all;
+    const counts = without(all.counts, me);
+    return {
+      ...all,
+      counts,
+      // A weekend day only you came in on goes too
+      days: all.days.filter((d) => weekday(d) < 5 || peopleOn(counts, VISIT, d).size),
+      players: all.players.filter((p) => p.name !== me),
+    };
+  }, [all, excludeMe, me]);
   const { counts, days, people, players, today } = data;
   const [by, setBy] = useState<ColourBy>("office");
   // Which offices, departments or people stand out. Empty: all of them.
@@ -169,6 +184,22 @@ export function ActivityChart({ data, period, onPeriod }: { data: ManagerActivit
           <span className="text-xs text-muted-foreground">Colour by</span>
           <Segmented label="Colour by" options={COLOUR_BY} value={by} onChange={changeBy} />
         </div>
+        {me && (
+          <button
+            type="button"
+            aria-pressed={excludeMe}
+            onClick={() => {
+              setExcludeMe((v) => !v);
+              setChosen((c) => (by === "person" ? c.filter((n) => n !== me) : c));
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              excludeMe ? "border-foreground/40 bg-secondary text-foreground" : "text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+            }`}
+          >
+            {excludeMe && <Check className="h-3.5 w-3.5" aria-hidden />}
+            Exclude {me}
+          </button>
+        )}
         <div className="sm:ml-auto">
           <Segmented label="Period" options={PERIODS} value={period} onChange={onPeriod} />
         </div>

@@ -100,6 +100,21 @@ export function countActivity(raw: RawActivity): Counts {
 
 export const peopleOn = (c: Counts, row: string, day: string): Map<string, number> => c.get(row)?.get(day) ?? new Map();
 
+/** The same counts with one person left out (to see the chart without yourself) */
+export function without(c: Counts, name: string): Counts {
+  const out: Counts = new Map();
+  for (const [row, days] of c) {
+    const kept = new Map<string, Map<string, number>>();
+    for (const [day, people] of days) {
+      const rest = new Map(people);
+      rest.delete(name);
+      if (rest.size) kept.set(day, rest);
+    }
+    out.set(row, kept);
+  }
+  return out;
+}
+
 /* ── Days (UTC calendar, like the games) ────────────────────────────────────── */
 
 export const addDays = (day: string, n: number) => {
@@ -150,11 +165,11 @@ export function doneBy(c: Counts, name: string, days: string[]): { row: Activity
 export type ColourBy = "office" | "department" | "person";
 export const OTHER = "Other";
 /** Checked for colour blindness, every pair (a ball can hold any mix of them) */
-export const COLOURS = ["#EB6834", "#2A78D6", "#1BAF7A", "#4A3AA7"];
+export const COLOURS = ["#EB6834", "#2A78D6", "#1BAF7A", "#4A3AA7", "#E2B100"];
 export const GREY = "#98A1AE";
-export const MAX_PEOPLE = COLOURS.length;
+export const MAX_PEOPLE = 4;
 
-export const DEPARTMENTS: Record<string, string> = { Analytics: "📊", Business: "💼", Creative: "🎨", "People & Culture": "🤝" };
+export const DEPARTMENTS: Record<string, string> = { Analytics: "📊", Business: "💼", Creative: "🎨", "People & Culture": "🤝", GM: "📣" };
 
 export interface Group { id: string; label: string; icon: string; colour: string }
 
