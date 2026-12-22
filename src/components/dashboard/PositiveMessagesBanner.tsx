@@ -185,44 +185,33 @@ const holdMs = (text: string) => Math.min(12_000, 6000 + text.length * 40);
 /** With the mouse moving over the tile it waits, so you can read or react. A parked cursor doesn't stop it. */
 const MOUSE_WAIT_MS = 8000;
 
-/** Takes turns through the kudos, newest first, in a loop. A new one goes straight to the front. */
+/** Kudos longer than this get slightly smaller text, so more of them fits */
+const LONG_KUDOS = 140;
+
+/** Takes turns through the kudos, newest first, in a loop. When one is added or leaves, it starts again at the newest. */
 function useKudosTurn(messages: PositiveMessage[]) {
-  const [turn, setTurn] = useState<{ id: string; prevId: string } | null>(null);
-  const list = useRef(messages);
-  list.current = messages;
+  const ids = messages.map((m) => m.id).join();
+  const [turn, setTurn] = useState({ ids, step: 0 });
+  const step = turn.ids === ids ? turn.step : 0;
   const waitUntil = useRef(0);
 
-  const latestId = messages[0]?.id;
-  useEffect(() => setTurn(null), [latestId]);
-
-  const at = Math.max(0, messages.findIndex((m) => m.id === turn?.id));
-  const current = messages[at] as PositiveMessage | undefined;
-  const previous = current && current.id === turn?.id ? messages.find((m) => m.id === turn.prevId) : undefined;
-
-  const currentId = current?.id;
-  const hold = holdMs(current?.message ?? "");
   const several = messages.length > 1;
+  const hold = holdMs(messages[step % messages.length]?.message ?? "");
   useEffect(() => {
-    if (!several || !currentId) return;
+    if (!several) return;
     let timer: ReturnType<typeof setTimeout>;
     const next = () => {
       const wait = waitUntil.current - Date.now();
-      if (wait > 0) {
-        timer = setTimeout(next, wait);
-        return;
-      }
-      const l = list.current;
-      const following = l[(l.findIndex((m) => m.id === currentId) + 1) % l.length];
-      if (following && following.id !== currentId) setTurn({ id: following.id, prevId: currentId });
+      if (wait > 0) timer = setTimeout(next, wait);
+      else setTurn({ ids, step: step + 1 });
     };
     timer = setTimeout(next, hold);
     return () => clearTimeout(timer);
-  }, [several, currentId, hold]);
+  }, [several, ids, step, hold]);
 
   return {
-    at,
-    current,
-    previous,
+    ids,
+    step,
     onMouseMove: () => {
       waitUntil.current = Date.now() + MOUSE_WAIT_MS;
     },
@@ -232,37 +221,33 @@ function useKudosTurn(messages: PositiveMessage[]) {
   };
 }
 
-/** One kudos, as large as the tile allows: the text gets as many lines as fit above who sent it */
-function KudosSlide({ children, footer, className, hidden }: { children: React.ReactNode; footer: React.ReactNode; className: string; hidden?: boolean }) {
-  const slide = useRef<HTMLDivElement>(null);
+/** One kudos in the middle, as large as there's room for: the text gets as many lines as fit above who sent it */
+function KudosBig({ children, footer, long }: { children: React.ReactNode; footer: React.ReactNode; long: boolean }) {
+  const area = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLParagraphElement>(null);
   const foot = useRef<HTMLDivElement>(null);
   const [lines, setLines] = useState(4);
   useEffect(() => {
-    const s = slide.current;
+    const a = area.current;
     const f = foot.current;
-    if (!s || !f) return;
+    if (!a || !f) return;
     const fit = () => {
-      if (!text.current || window.innerWidth < 1024) return; // small screens: the tile is as tall as its text
+      if (!text.current) return;
       const line = parseFloat(getComputedStyle(text.current).lineHeight) || 1;
-      const room = s.clientHeight - f.offsetHeight - parseFloat(getComputedStyle(f).marginTop);
+      const room = a.clientHeight - f.offsetHeight - parseFloat(getComputedStyle(f).marginTop);
       setLines(Math.max(1, Math.floor((room + 1) / line)));
     };
     fit();
     const ro = new ResizeObserver(fit);
-    ro.observe(s);
+    ro.observe(a);
     ro.observe(f);
     return () => ro.disconnect();
   }, []);
   return (
-    <div
-      ref={slide}
-      aria-hidden={hidden || undefined}
-      className={`flex min-h-0 min-w-0 flex-col justify-center [grid-area:1/1] ${hidden ? "pointer-events-none" : ""} ${className}`}
-    >
+    <div ref={area} className="kudos-big flex flex-col justify-center">
       <p
         ref={text}
-        className="shrink-0 overflow-hidden font-semibold tracking-tight leading-[1.3] text-[clamp(18px,1.6vw,36px)] [-webkit-box-orient:vertical] [display:-webkit-box]"
+        className={`shrink-0 overflow-hidden font-semibold tracking-tight leading-[1.3] ${long ? "text-[clamp(16px,1.2vw,27px)]" : "text-[clamp(18px,1.6vw,36px)]"} [-webkit-box-orient:vertical] [display:-webkit-box]`}
         style={{ WebkitLineClamp: lines }}
       >
         {children}
@@ -275,10 +260,41 @@ function KudosSlide({ children, footer, className, hidden }: { children: React.R
   );
 }
 
+/** Space between the large kudos and the small ones */
+const WHEEL_GAP = 6;
+
 /**
- * Kudos as a tile (Together zone): one kudos at a time, large. With more than one, they glide up
- * on their own, newest first and round again. A new one gets the full-screen celebration.
- * Each kudos stays until its end date.
+ * How much room the wheel has: its height, the height of a small line, and which small lines fit
+ * while the big one keeps at least two lines. A short tile drops the one above first, then the one below.
+ */
+function useWheelRoom(count: number, ids: string) {
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState({ height: 0, row: 0, above: false, below: false });
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const vw = window.innerWidth / 100;
+      const row = Math.round(Math.min(44, Math.max(28, 2 * vw)));
+      const bigLine = 1.3 * Math.min(36, Math.max(18, 1.6 * vw));
+      const spare = el.clientHeight - (2 * bigLine + row + 8);
+      const small = row + WHEEL_GAP;
+      const below = count > 1 && spare >= small;
+      const above = count > 2 && spare >= 2 * small;
+      setRoom((r) => (r.height === el.clientHeight && r.row === row && r.above === above && r.below === below ? r : { height: el.clientHeight, row, above, below }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [count, ids]);
+  return { box, ...room };
+}
+
+/**
+ * Kudos as a tile (Together zone): one kudos large in the middle, with the previous one small above
+ * it and the next one small below (with two kudos, only the next). They glide up on their own,
+ * newest first and round again. A new one gets the full-screen celebration. Each kudos stays until its end date.
  */
 export function KudosTile() {
   const { messages: all } = usePositiveMessages();
@@ -286,7 +302,9 @@ export function KudosTile() {
   const playerNames = useMemo(() => [...avatars.keys()], [avatars]);
   const messages = useLiveKudos(all);
   const celebrating = useCelebration(all);
-  const { at, current, previous, onMouseMove, onMouseLeave } = useKudosTurn(messages);
+  const count = messages.length;
+  const { ids, step, onMouseMove, onMouseLeave } = useKudosTurn(messages);
+  const { box, height, row, above, below } = useWheelRoom(count, ids);
   // On a laptop the tile is clickable: react right here, or open Kudos on the Play page
   const navigate = useNavigate();
   const me = useMe();
@@ -294,24 +312,17 @@ export function KudosTile() {
   const openKudos = () => navigate("/play?tab=kudos");
   const react = (kudosId: string) => (emoji: string) => (me ? toggle.mutate({ kudosId, emoji }) : openKudos());
 
-  const slide = (m: PositiveMessage, leaving: boolean) => (
-    <KudosSlide
-      key={m.id}
-      hidden={leaving}
-      className={leaving ? "kudos-leave" : previous ? "kudos-enter" : "animate-in fade-in duration-500"}
-      footer={
-        <>
-          <span className="text-muted-foreground text-[clamp(12px,0.85vw,18px)]">
-            {m.created_by && <>from <PlayerAvatar avatar={avatars.get(m.created_by)} name={m.created_by} size="1.3em" tv /> {m.created_by} · </>}
-            {ago(m.created_at)}
-          </span>
-          <ReactionBar size="tv" reactions={forKudos(m.id)} onReact={react(m.id)} />
-        </>
-      }
-    >
-      <Rendered segments={parseKudos(m.message, playerNames).segments} avatars={avatars} />
-    </KudosSlide>
-  );
+  // Each step of the wheel is its own element, so with two kudos the same one can leave at the top
+  // and come back at the bottom. "gone" is the one gliding out.
+  const wheel =
+    count > 1
+      ? [
+          { at: step - 2, place: "gone" },
+          { at: step - 1, place: above ? "above" : "gone" },
+          { at: step, place: "current" },
+          { at: step + 1, place: below ? "below" : "waiting" },
+        ]
+      : [{ at: 0, place: "current" }];
 
   return (
     <Card
@@ -324,16 +335,52 @@ export function KudosTile() {
         {/* A little pop each time new kudos arrive */}
         <HeartFaceIcon key={messages[0]?.id ?? "none"} className="h-[1.6em] w-[1.6em] text-primary animate-in zoom-in-50 duration-500" />
         Kudos
-        {messages.length > 1 && (
+        {count > 1 && (
           <span className="ml-auto font-normal tabular-nums text-muted-foreground">
-            {at + 1} of {messages.length}
+            {(step % count) + 1} of {count}
           </span>
         )}
       </span>
-      {current ? (
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
-          {previous && slide(previous, true)}
-          {slide(current, false)}
+      {count > 0 ? (
+        <div
+          ref={box}
+          key={ids}
+          className="kudos-wheel relative min-h-[200px] flex-1 overflow-hidden animate-in fade-in duration-500 lg:min-h-0"
+          style={{
+            ["--wheel-h" as string]: `${height}px`,
+            ["--wheel-row" as string]: `${row}px`,
+            ["--wheel-top" as string]: `${above ? row + WHEEL_GAP : 0}px`,
+            ["--wheel-bottom" as string]: `${below ? row + WHEEL_GAP : 0}px`,
+          }}
+        >
+          {wheel.map(({ at, place }) => {
+            const m = messages[((at % count) + count) % count];
+            const text = <Rendered segments={parseKudos(m.message, playerNames).segments} avatars={avatars} />;
+            return (
+              <div key={at} data-place={place} aria-hidden={place !== "current" || undefined} className="kudos-turn">
+                <KudosBig
+                  long={m.message.length > LONG_KUDOS}
+                  footer={
+                    <>
+                      <span className="text-muted-foreground text-[clamp(12px,0.85vw,18px)]">
+                        {m.created_by && <>from <PlayerAvatar avatar={avatars.get(m.created_by)} name={m.created_by} size="1.3em" tv /> {m.created_by} · </>}
+                        {ago(m.created_at)}
+                      </span>
+                      <ReactionBar size="tv" reactions={forKudos(m.id)} onReact={react(m.id)} />
+                    </>
+                  }
+                >
+                  {text}
+                </KudosBig>
+                {count > 1 && (
+                  <p className="kudos-small truncate text-[clamp(13px,0.95vw,20px)]">
+                    {text}
+                    {m.created_by && <span className="text-muted-foreground"> · {m.created_by}</span>}
+                  </p>
+                )}
+              </div>
+            );
+          })}
         </div>
       ) : (
         <p className="m-auto text-center text-muted-foreground text-[clamp(14px,1.05vw,22px)]">{EMPTY_MSG} ✨</p>
