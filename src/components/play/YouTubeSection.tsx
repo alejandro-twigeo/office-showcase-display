@@ -1,9 +1,8 @@
-import { PlayerAvatar } from '@/components/PlayerAvatar';
-import { byName } from "@/lib/byName";
 import { useState, useRef, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { dedicatedQueuedBy } from "@/lib/dedication";
+import { DedicateSong } from "@/components/play/DedicateSong";
+import { useSongHistory } from "@/hooks/useSongHistory";
+import { extractVideoId } from "@/lib/songSearch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { usePlaylists, usePlaylistItemMutations } from "@/hooks/usePlaylists";
 import { useYouTubeSearch, type YouTubeSearchResult } from "@/hooks/useYouTubeSearch";
 import { useDeviceId } from "@/hooks/useDeviceId";
-import { toast } from "@/hooks/use-toast";
+import { toast as notify } from "sonner";
 import {
   Youtube, Play, ListMusic, Search, Trash2, Clock, User,
   GripVertical, Heart, ChevronLeft, ChevronRight, ListPlus,
@@ -31,17 +30,8 @@ interface YouTubeSectionProps {
   playerName: string;
 }
 
-function extractVideoId(url: string): string | null {
-  const patterns = [
-    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([^&\n?#]+)/,
-    /^([a-zA-Z0-9_-]{11})$/,
-  ];
-  for (const pattern of patterns) {
-    const match = url.match(pattern);
-    if (match) return match[1];
-  }
-  return null;
-}
+/** The app only shows Sonner's messages (App.tsx) */
+const toast = (m: { title: string; description: string }) => notify(m.title, { description: m.description });
 
 /** Music opens on Live Share (the office queue); My Music is one tap away */
 function getModeFromStorage(): MusicMode {
@@ -79,50 +69,40 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
   const [historyPage, setHistoryPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  // Dedicate the next song (Live Share only): it shows on the TV as "For Sara, from you"
-  const [dedicateTo, setDedicateTo] = useState<string | null>(null);
-  const [pickingDedication, setPickingDedication] = useState(false);
-  const { data: people = [] } = useQuery({
-    queryKey: ["players-avatars"],
-    queryFn: async () => {
-      const { data } = await supabase.from("players").select("name, avatar");
-      return data ?? [];
-    },
-  });
-  const queuedBy = mode === "live" ? dedicatedQueuedBy(playerName, dedicateTo) : playerName;
-  // One dedication per song: clear it once a song has been added
-  useEffect(() => {
-    if (liveQueue.playNow.isSuccess || liveQueue.addToQueue.isSuccess) {
-      setDedicateTo(null);
-      setPickingDedication(false);
-    }
-  }, [liveQueue.playNow.isSuccess, liveQueue.addToQueue.isSuccess]);
-
   const displayQueue = localQueue ?? queue;
   const isPending = playNow.isPending || addToQueue.isPending;
   const videoId = extractVideoId(videoUrl.trim());
   const searchResults = youtubeSearch.data?.results ?? [];
 
-  const totalPages = Math.ceil(recentVideos.length / PAGE_SIZE);
-  const pageVideos = recentVideos.slice(historyPage * PAGE_SIZE, (historyPage + 1) * PAGE_SIZE);
+  // Search in the history: by song, channel or who queued it
+  const [historySearch, setHistorySearch] = useState("");
+  const { songs: historySongs, searching: searchingHistory } = useSongHistory(historySearch, recentVideos, mode === "live");
+  const historyTerm = historySearch.trim();
+  const changeHistorySearch = (text: string) => {
+    setHistorySearch(text);
+    setHistoryPage(0);
+    setSelected(new Set());
+  };
+
+  const totalPages = Math.ceil(historySongs.length / PAGE_SIZE);
+  const pageVideos = historySongs.slice(historyPage * PAGE_SIZE, (historyPage + 1) * PAGE_SIZE);
 
   const switchMode = (m: MusicMode) => {
     setMode(m);
     localStorage.setItem("music-mode", m);
     setLocalQueue(null);
     setActiveTab("playlists");
-    setHistoryPage(0);
-    setSelected(new Set());
+    changeHistorySearch("");
   };
 
   /* ── URL submit ───────────────────────────────── */
   const handlePlayNow = () => {
     if (!videoId) return;
-    playNow.mutate({ video_id: videoId, queued_by: queuedBy }, { onSuccess: () => setVideoUrl("") });
+    playNow.mutate({ video_id: videoId, queued_by: playerName }, { onSuccess: () => setVideoUrl("") });
   };
   const handleAddToQueue = () => {
     if (!videoId) return;
-    addToQueue.mutate({ video_id: videoId, queued_by: queuedBy }, { onSuccess: () => setVideoUrl("") });
+    addToQueue.mutate({ video_id: videoId, queued_by: playerName }, { onSuccess: () => setVideoUrl("") });
   };
 
   const handleSearch = () => {
@@ -132,11 +112,11 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
   };
 
   const handleSearchPlayNow = (result: YouTubeSearchResult) => {
-    playNow.mutate({ video_id: result.videoId, queued_by: queuedBy });
+    playNow.mutate({ video_id: result.videoId, queued_by: playerName });
   };
 
   const handleSearchAddToQueue = (result: YouTubeSearchResult) => {
-    addToQueue.mutate({ video_id: result.videoId, queued_by: queuedBy });
+    addToQueue.mutate({ video_id: result.videoId, queued_by: playerName });
   };
 
   const handleOpenPlaylistDialog = (result: YouTubeSearchResult) => {
@@ -200,8 +180,8 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
   const clearSelection = () => setSelected(new Set());
 
   const handleAddSelected = () => {
-    const vids = recentVideos.filter((v) => selected.has(v.id));
-    vids.forEach((v) => addToQueue.mutate({ video_id: v.video_id, queued_by: queuedBy }));
+    const vids = historySongs.filter((v) => selected.has(v.id));
+    vids.forEach((v) => addToQueue.mutate({ video_id: v.video_id, queued_by: playerName }));
     setSelected(new Set());
   };
 
@@ -233,10 +213,10 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
 
   /* ── Playlist callbacks for routing to active queue ── */
   const handlePlaylistPlayNow = (vid: string) => {
-    playNow.mutate({ video_id: vid, queued_by: queuedBy });
+    playNow.mutate({ video_id: vid, queued_by: playerName });
   };
   const handlePlaylistAddToQueue = (vid: string) => {
-    addToQueue.mutate({ video_id: vid, queued_by: queuedBy });
+    addToQueue.mutate({ video_id: vid, queued_by: playerName });
   };
 
   return (
@@ -282,48 +262,8 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
             : "📡 Shared queue — syncs with the TV dashboard and other users"}
         </p>
 
-        {/* Dedicate the next song (TV queue only) */}
-        {mode === "live" && (
-          <div className="rounded-lg border border-border p-3 space-y-2">
-            {dedicateTo ? (
-              <div className="flex items-center gap-2 text-sm">
-                <span className="text-lg">🎵</span>
-                <span className="flex-1">
-                  Next song is <strong>for {dedicateTo}</strong>
-                  <span className="block text-xs text-muted-foreground">Pick or search a song below. The TV shows who it&rsquo;s for.</span>
-                </span>
-                <Button size="sm" variant="ghost" onClick={() => setDedicateTo(null)}>Cancel</Button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setPickingDedication((v) => !v)}
-                className="flex w-full items-center gap-2 text-left text-sm"
-              >
-                <span className="text-lg">🎵</span>
-                <span className="flex-1 font-medium">Dedicate the next song</span>
-                <span className="text-xs text-muted-foreground">{pickingDedication ? "Close" : "Pick someone"}</span>
-              </button>
-            )}
-            {pickingDedication && !dedicateTo && (
-              <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto animate-in fade-in slide-in-from-top-1 duration-200">
-                {people
-                  .filter((p) => p.name !== playerName)
-                  .sort(byName)
-                  .map((p) => (
-                    <button
-                      key={p.name}
-                      type="button"
-                      onClick={() => setDedicateTo(p.name)}
-                      className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-xs font-medium hover:bg-primary/15"
-                    >
-                      <PlayerAvatar avatar={p.avatar} name={p.name} size="1.7em" still /> {p.name}
-                    </button>
-                  ))}
-              </div>
-            )}
-          </div>
-        )}
+        {/* Dedicate a song (TV queue only) */}
+        {mode === "live" && <DedicateSong playerName={playerName} live={liveQueue} />}
 
         {/* Private player */}
         {mode === "private" && (
@@ -596,9 +536,35 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
         {/* History tab */}
         {activeTab === "history" && (
           <div className="space-y-2">
+            {recentVideos.length > 0 && (
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={historySearch}
+                  onChange={(e) => changeHistorySearch(e.target.value)}
+                  placeholder="Search by song, artist or person"
+                  aria-label="Search the history"
+                  className="px-9"
+                />
+                {historySearch && (
+                  <button
+                    type="button"
+                    onClick={() => changeHistorySearch("")}
+                    aria-label="Clear the search"
+                    className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Header row */}
             <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">{recentVideos.length} songs</p>
+              <p className="flex items-center gap-1.5 text-sm text-muted-foreground" aria-live="polite">
+                {historySongs.length} {historySongs.length === 1 ? "song" : "songs"}
+                {searchingHistory && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-label="Searching" />}
+              </p>
               <div className="flex items-center gap-1">
                 {selected.size > 0 ? (
                   <>
@@ -628,6 +594,23 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
 
             {recentVideos.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-4">No history yet</p>
+            ) : historySongs.length === 0 ? (
+              searchingHistory ? null : (
+                <div className="space-y-2 py-4 text-center">
+                  <p className="text-sm text-muted-foreground">Nobody has played &ldquo;{historyTerm}&rdquo; yet</p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setSearchQuery(historyTerm);
+                      setActiveTab("queue");
+                    }}
+                  >
+                    <Search className="mr-1.5 h-4 w-4" />
+                    Look for it on YouTube
+                  </Button>
+                </div>
+              )
             ) : (
               <>
                 {/* Video rows */}
@@ -651,7 +634,7 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
 
                         {/* Thumbnail + info (click to play) */}
                         <button
-                          onClick={() => playNow.mutate({ video_id: video.video_id, queued_by: queuedBy })}
+                          onClick={() => playNow.mutate({ video_id: video.video_id, queued_by: playerName })}
                           disabled={playNow.isPending}
                           className="flex items-center gap-2 flex-1 text-left min-w-0"
                         >
@@ -672,7 +655,7 @@ export function YouTubeSection({ playerName }: YouTubeSectionProps) {
 
                         {/* Add single to queue */}
                         <button
-                          onClick={() => addToQueue.mutate({ video_id: video.video_id, queued_by: queuedBy })}
+                          onClick={() => addToQueue.mutate({ video_id: video.video_id, queued_by: playerName })}
                           disabled={addToQueue.isPending}
                           className="shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
                           aria-label="Add to queue"
