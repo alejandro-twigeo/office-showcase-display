@@ -10,6 +10,7 @@ import { parseQueuedBy } from "@/lib/dedication";
 import { useNavigate } from "react-router-dom";
 import { ACTIONABLE, useMe } from "@/hooks/useMe";
 import { QueueAdder } from "./QueueAdder";
+import { DedicateButton } from "./DedicateButton";
 import { QueueStrip } from "./QueueStrip";
 import { NowPlayingIcon } from "./NowPlayingIcon";
 import { setMusicOn } from "@/lib/musicSession";
@@ -102,7 +103,8 @@ export function loadYouTubeAPI(onReady: () => void) {
 /* ── Component ──────────────────────────────────────────────────────────────────── */
 
 export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing: boolean) => void } = {}) {
-  const { currentVideo, queue, addToQueue, reorderQueue } = useYoutubeQueue();
+  const live = useYoutubeQueue();
+  const { currentVideo, queue, addToQueue, reorderQueue } = live;
   const queryClient = useQueryClient();
   // Read the queue again from the database (the live updates can drop on a TV that slept)
   const refreshQueue = useCallback(() => {
@@ -585,7 +587,8 @@ export function YouTubeDisplay({ onPlayingChange }: { onPlayingChange?: (playing
             ) : null;
           })()}
         {/* (⏭ and) ＋ up here on small screens, and on big ones while nothing plays; with a video they sit under it */}
-        <span className={`ml-auto ${currentVideo ? "lg:hidden" : ""}`} />
+        <span className="ml-auto" />
+        <DedicateButton me={me} live={live} onLogin={openMusic} />
         <span className={`flex items-center gap-1.5 ${currentVideo ? "lg:hidden" : ""}`}>
           {currentVideo && (
             <button

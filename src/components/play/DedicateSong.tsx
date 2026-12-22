@@ -19,8 +19,18 @@ import { matchesSong, videoIdFromLink } from "@/lib/songSearch";
  * Dedicate a song on the office music: pick someone, then the song playing now, one that's waiting,
  * or a new one (from history, YouTube or a link). "Play it next" puts it right after the current song.
  * The TV shows "For Sara, from you".
+ * With `onClose` it sits in a popup (the dashboard's Dedicate button): the people show right away.
  */
-export function DedicateSong({ playerName, live }: { playerName: string; live: ReturnType<typeof useYoutubeQueue> }) {
+export function DedicateSong({
+  playerName,
+  live,
+  onClose,
+}: {
+  playerName: string;
+  live: ReturnType<typeof useYoutubeQueue>;
+  onClose?: () => void;
+}) {
+  const popup = !!onClose;
   const { currentVideo, queue, recentVideos, addToQueue, dedicateSong } = live;
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState<string | null>(null);
@@ -48,6 +58,7 @@ export function DedicateSong({ playerName, live }: { playerName: string; live: R
     setPlayNext(true);
     setText("");
     youtube.reset();
+    onClose?.();
   };
 
   const run = async (key: string, title: string, when: string, save: () => Promise<unknown>) => {
@@ -84,14 +95,18 @@ export function DedicateSong({ playerName, live }: { playerName: string; live: R
 
   if (!to) {
     return (
-      <div className="space-y-2 rounded-lg border border-border p-3">
-        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full items-center gap-2 text-left text-sm">
-          <span className="text-lg" aria-hidden>🎵</span>
-          <span className="flex-1 font-medium">Dedicate a song</span>
-          <span className="text-xs text-muted-foreground">{open ? "Close" : "Pick someone"}</span>
-        </button>
-        {open && (
-          <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto animate-in fade-in slide-in-from-top-1 duration-200">
+      <div className={popup ? "space-y-3" : "space-y-2 rounded-lg border border-border p-3"}>
+        {popup ? (
+          <p className="font-medium">Who is the song for?</p>
+        ) : (
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full items-center gap-2 text-left text-sm">
+            <span className="text-lg" aria-hidden>🎵</span>
+            <span className="flex-1 font-medium">Dedicate a song</span>
+            <span className="text-xs text-muted-foreground">{open ? "Close" : "Pick someone"}</span>
+          </button>
+        )}
+        {(open || popup) && (
+          <div className={`flex ${popup ? "max-h-72" : "max-h-32"} flex-wrap gap-1.5 overflow-y-auto animate-in fade-in slide-in-from-top-1 duration-200`}>
             {people
               .filter((p) => p.name !== playerName)
               .sort(byName)
@@ -138,14 +153,18 @@ export function DedicateSong({ playerName, live }: { playerName: string; live: R
   };
 
   return (
-    <div className="rounded-lg border border-border p-3">
+    <div className={popup ? "" : "rounded-lg border border-border p-3"}>
       <div className="flex items-center gap-2.5">
         <PlayerAvatar avatar={people.find((p) => p.name === to)?.avatar} name={to} size={32} still />
         <p className="min-w-0 flex-1 text-sm">
           A song for <strong>{to}</strong>
           <span className="block text-xs text-muted-foreground">Pick one from the list or add a new one. The TV shows who it&rsquo;s for.</span>
         </p>
-        <Button size="sm" variant="ghost" onClick={close}>Cancel</Button>
+        {popup ? (
+          <Button size="sm" variant="ghost" onClick={() => setTo(null)}>Change</Button>
+        ) : (
+          <Button size="sm" variant="ghost" onClick={close}>Cancel</Button>
+        )}
       </div>
 
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
