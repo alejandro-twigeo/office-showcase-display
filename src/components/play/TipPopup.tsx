@@ -78,7 +78,7 @@ export function TipPopup({ playerName, onTry }: { playerName: string; onTry: (t:
     if (!used.challenges && played.size > 0)
       list.push({ id: "challenge", emoji: "⚔️", title: "Challenge a colleague", body: "Pick one of your scores today and dare someone to beat it. It shows on the TV and on their phone.", target: { tab: "games" } });
     if (!used.dedications)
-      list.push({ id: "dedicate", emoji: "🎵", title: "Dedicate a song", body: "In Music → Live Share, pick someone before you queue a song. The TV shows who it's for.", target: { tab: "youtube" } });
+      list.push({ id: "dedicate", emoji: "🎵", title: "Dedicate a song", body: "In Music → Live Share, pick someone, then the song playing now, one on the list or a new one. The TV shows who it's for.", target: { tab: "youtube" } });
     if (!used.teamRiddle)
       list.push({ id: "team_riddle", emoji: "🧠", title: "Crack the team riddle", body: "One riddle a week. Every game anyone plays unlocks another clue. Can you guess it first?", target: { tab: "games", game: "team_riddle" } });
     if (!used.votes)

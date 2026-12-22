@@ -26,6 +26,16 @@ export interface YouTubeVideo {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const ytQueue = () => (supabase as any).from("youtube_queue");
 
+/** A time just before the first waiting song, so whatever gets it plays next */
+async function nextSlot(exceptId?: string): Promise<string> {
+  let q = ytQueue().select("queued_at").eq("status", "queued").eq("is_deleted", false);
+  if (exceptId) q = q.neq("id", exceptId);
+  const { data, error } = await q.order("queued_at", { ascending: true }).limit(1).maybeSingle();
+  if (error) throw error;
+  const first = data?.queued_at ? Date.parse(data.queued_at) : Infinity;
+  return new Date(Math.min(Date.now(), first - 1000)).toISOString();
+}
+
 async function fetchYouTubeMeta(
   videoId: string
 ): Promise<{ title: string; thumbnail_url: string }> {
@@ -161,7 +171,10 @@ export function useYoutubeQueue() {
     queryFn: async (): Promise<YouTubeVideo[]> => {
       const { data, error } = await ytQueue()
         .select("*")
-        .eq("is_deleted", false);
+        .eq("is_deleted", false)
+        // The newest ones: a request returns 1,000 at most (searching the history looks further back)
+        .order("queued_at", { ascending: false })
+        .limit(1000);
       if (error) throw error;
       const list = (data ?? []) as YouTubeVideo[];
       // sort by most recent timestamp (played_at takes priority)
@@ -255,10 +268,11 @@ export function useYoutubeQueue() {
     },
   });
 
-  // Add to Queue: insert with status 'queued'
+  // Add to Queue: insert with status 'queued', at the end or (next) right after the current song
   const addToQueue = useMutation({
-    mutationFn: async (data: { video_id: string; queued_by: string }) => {
+    mutationFn: async (data: { video_id: string; queued_by: string; next?: boolean }) => {
       const meta = await fetchYouTubeMeta(data.video_id);
+      const queued_at = data.next ? await nextSlot() : new Date().toISOString();
       const { data: inserted, error } = await ytQueue()
         .insert({
           video_id: data.video_id,
@@ -269,7 +283,7 @@ export function useYoutubeQueue() {
           is_favorite: false,
           is_deleted: false,
           status: "queued",
-          queued_at: new Date().toISOString(),
+          queued_at,
         })
         .select()
         .single();
@@ -282,6 +296,33 @@ export function useYoutubeQueue() {
         const filtered = old.filter((v) => v.video_id !== inserted.video_id);
         return [inserted, ...filtered];
       });
+    },
+  });
+
+  // Dedicate a song that's already playing or waiting, and move it to the front if asked.
+  // `was` is who it was from when you picked it: if someone else dedicated it meanwhile, theirs stays.
+  const dedicateSong = useMutation({
+    mutationFn: async (data: { id: string; was: string; queued_by: string; next: boolean }) => {
+      const change: Record<string, string> = { queued_by: data.queued_by };
+      if (data.next) change.queued_at = await nextSlot(data.id);
+      const { data: saved, error } = await ytQueue()
+        .update(change)
+        .eq("id", data.id)
+        .eq("queued_by", data.was)
+        .eq("is_deleted", false)
+        .in("status", ["playing", "queued"])
+        .select("id");
+      if (error) throw error;
+      if (!saved?.length) {
+        const gone = new Error("That song just finished or changed. Pick another one.");
+        gone.name = "SongChanged";
+        throw gone;
+      }
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["current-video"] });
+      queryClient.invalidateQueries({ queryKey: ["video-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["recent-videos"] });
     },
   });
 
@@ -378,6 +419,7 @@ export function useYoutubeQueue() {
     isLoading: loadingCurrent || loadingQueue || loadingRecent,
     playNow,
     addToQueue,
+    dedicateSong,
     advanceQueue,
     removeFromQueue,
     reorderQueue,
