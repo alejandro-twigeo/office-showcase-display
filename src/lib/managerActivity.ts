@@ -165,11 +165,11 @@ export function doneBy(c: Counts, name: string, days: string[]): { row: Activity
 export type ColourBy = "office" | "department" | "person";
 export const OTHER = "Other";
 /** Checked for colour blindness, every pair (a ball can hold any mix of them) */
-export const COLOURS = ["#EB6834", "#2A78D6", "#1BAF7A", "#4A3AA7"];
+export const COLOURS = ["#EB6834", "#2A78D6", "#1BAF7A", "#4A3AA7", "#E2B100"];
 export const GREY = "#98A1AE";
-export const MAX_PEOPLE = COLOURS.length;
+export const MAX_PEOPLE = 4;
 
-export const DEPARTMENTS: Record<string, string> = { Analytics: "📊", Business: "💼", Creative: "🎨", "People & Culture": "🤝" };
+export const DEPARTMENTS: Record<string, string> = { Analytics: "📊", Business: "💼", Creative: "🎨", "People & Culture": "🤝", Marketing: "📣" };
 
 export interface Group { id: string; label: string; icon: string; colour: string }
 

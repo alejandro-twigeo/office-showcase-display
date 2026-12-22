@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartDays, countActivity, doneBy, groupOf, peopleOn, rankFor, without, type RawActivity } from "@/lib/managerActivity";
+import { chartDays, countActivity, doneBy, groupOf, groupsFor, peopleOn, rankFor, without, type RawActivity } from "@/lib/managerActivity";
 import { MIX_BY } from "@/hooks/useYoutubeQueue";
 
 const raw = (r: Partial<RawActivity>): RawActivity => ({ visits: [], minigames: [], wordle: [], guesses: [], votes: [], songs: [], kudos: [], ...r });
@@ -46,5 +46,11 @@ describe("manager activity", () => {
 
   it("puts people without a known department under Other", () => {
     expect(groupOf("department", "Gone", new Map())).toBe("Other");
+  });
+
+  it("gives every department its own colour", () => {
+    const colours = groupsFor("department", []).map((g) => g.colour);
+    expect(colours.every(Boolean)).toBe(true);
+    expect(new Set(colours).size).toBe(colours.length);
   });
 });

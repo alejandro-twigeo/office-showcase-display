@@ -1,10 +1,10 @@
 -- Step 10: five people who signed up but weren't on the team list, so they showed without a department.
 -- Adds them to the list and puts the department on their profiles. Nothing else changes.
 insert into public.people (email, full_name, department, office) values
-  ('giacomo@twigeo.com', 'Giacomo Ferrara', 'Business', 'Sweden'),
-  ('hewei@twigeo.com', 'Hewei Zhang', 'Business', 'Sweden'),
-  ('oliver@twigeo.com', 'Oliver Brown', 'Business', 'Sweden'),
-  ('simonakostadinova@twigeo.com', 'Simona Kostadinova', 'Business', 'Bulgaria'),
+  ('giacomo@twigeo.com', 'Giacomo Ferrara', 'Marketing', 'Sweden'),
+  ('hewei@twigeo.com', 'Hewei Zhang', 'Marketing', 'Sweden'),
+  ('oliver@twigeo.com', 'Oliver Brown', 'Marketing', 'Sweden'),
+  ('simonakostadinova@twigeo.com', 'Simona Kostadinova', 'Marketing', 'Bulgaria'),
   ('kait@twigeo.com', 'Kait Lippe', 'Creative', 'US')
 on conflict (email) do update
   set full_name = excluded.full_name, department = excluded.department, office = excluded.office;
