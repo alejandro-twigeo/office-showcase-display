@@ -14,6 +14,8 @@ import { useMe, ACTIONABLE } from "@/hooks/useMe";
 import { useKudosReactions } from "@/hooks/useKudosReactions";
 import { ReactionBar } from "@/components/ReactionBar";
 import { HeartFaceIcon } from "@/components/HandIcons";
+// The glide from one kudos to the next
+import "@/styles/kudos-turn.css";
 
 const EMPTY_MSG = "Give someone kudos this week. Type @ and their name";
 const CELEBRATE_MS = 8000;
@@ -178,62 +180,105 @@ const ago = (iso: string) => {
   return d === 1 ? "yesterday" : `${d} days ago`;
 };
 
-const SCROLL_PX_PER_S = 22;
+/** Each kudos stays long enough to read (longer ones a bit more), then glides up to the next */
+const holdMs = (text: string) => Math.min(12_000, 6000 + text.length * 40);
+/** With the mouse moving over the tile it waits, so you can read or react. A parked cursor doesn't stop it. */
+const MOUSE_WAIT_MS = 8000;
 
-/**
- * A list that scrolls up on its own, slowly and in a loop, when it's taller than its box (and sits
- * still when it fits). Pauses while the mouse is over it. The loop shows the list twice, so it never jumps.
- */
-function AutoScroll({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  const box = useRef<HTMLDivElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const [scroll, setScroll] = useState<{ distance: number; seconds: number } | null>(null);
+/** Takes turns through the kudos, newest first, in a loop. A new one goes straight to the front. */
+function useKudosTurn(messages: PositiveMessage[]) {
+  const [turn, setTurn] = useState<{ id: string; prevId: string } | null>(null);
+  const list = useRef(messages);
+  list.current = messages;
+  const waitUntil = useRef(0);
+
+  const latestId = messages[0]?.id;
+  useEffect(() => setTurn(null), [latestId]);
+
+  const at = Math.max(0, messages.findIndex((m) => m.id === turn?.id));
+  const current = messages[at] as PositiveMessage | undefined;
+  const previous = current && current.id === turn?.id ? messages.find((m) => m.id === turn.prevId) : undefined;
+
+  const currentId = current?.id;
+  const hold = holdMs(current?.message ?? "");
+  const several = messages.length > 1;
   useEffect(() => {
-    const b = box.current;
-    const l = list.current;
-    if (!b || !l) return;
-    const check = () => {
-      const gap = parseFloat(getComputedStyle(l).rowGap) || 0;
-      const h = l.scrollHeight;
-      const overflow = h > b.clientHeight + 2;
-      setScroll(overflow ? { distance: h + gap, seconds: (h + gap) / SCROLL_PX_PER_S } : null);
+    if (!several || !currentId) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      const wait = waitUntil.current - Date.now();
+      if (wait > 0) {
+        timer = setTimeout(next, wait);
+        return;
+      }
+      const l = list.current;
+      const following = l[(l.findIndex((m) => m.id === currentId) + 1) % l.length];
+      if (following && following.id !== currentId) setTurn({ id: following.id, prevId: currentId });
     };
-    check();
-    const ro = new ResizeObserver(check);
-    ro.observe(b);
-    ro.observe(l);
+    timer = setTimeout(next, hold);
+    return () => clearTimeout(timer);
+  }, [several, currentId, hold]);
+
+  return {
+    at,
+    current,
+    previous,
+    onMouseMove: () => {
+      waitUntil.current = Date.now() + MOUSE_WAIT_MS;
+    },
+    onMouseLeave: () => {
+      waitUntil.current = 0;
+    },
+  };
+}
+
+/** One kudos, as large as the tile allows: the text gets as many lines as fit above who sent it */
+function KudosSlide({ children, footer, className, hidden }: { children: React.ReactNode; footer: React.ReactNode; className: string; hidden?: boolean }) {
+  const slide = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLParagraphElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
+  const [lines, setLines] = useState(4);
+  useEffect(() => {
+    const s = slide.current;
+    const f = foot.current;
+    if (!s || !f) return;
+    const fit = () => {
+      if (!text.current || window.innerWidth < 1024) return; // small screens: the tile is as tall as its text
+      const line = parseFloat(getComputedStyle(text.current).lineHeight) || 1;
+      const room = s.clientHeight - f.offsetHeight - parseFloat(getComputedStyle(f).marginTop);
+      setLines(Math.max(1, Math.floor((room + 1) / line)));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(s);
+    ro.observe(f);
     return () => ro.disconnect();
   }, []);
-  const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  const moving = !!scroll && !reduced;
-  const listClass = "flex flex-col gap-[clamp(6px,0.55vw,11px)]";
   return (
     <div
-      ref={box}
-      className={`group min-h-0 overflow-hidden ${moving ? "[mask-image:linear-gradient(to_bottom,transparent,black_12%,black_88%,transparent)]" : ""} ${className}`}
+      ref={slide}
+      aria-hidden={hidden || undefined}
+      className={`flex min-h-0 min-w-0 flex-col justify-center [grid-area:1/1] ${hidden ? "pointer-events-none" : ""} ${className}`}
     >
-      <div
-        className={moving ? "group-hover:[animation-play-state:paused]" : ""}
-        style={moving ? { animation: `kudos-scroll ${scroll!.seconds}s linear infinite`, ["--kudos-scroll" as string]: `-${scroll!.distance}px` } : undefined}
+      <p
+        ref={text}
+        className="shrink-0 overflow-hidden font-semibold tracking-tight leading-[1.3] text-[clamp(18px,1.6vw,36px)] [-webkit-box-orient:vertical] [display:-webkit-box]"
+        style={{ WebkitLineClamp: lines }}
       >
-        <div ref={list} className={listClass}>
-          {children}
-        </div>
-        {moving && (
-          <div aria-hidden className={`${listClass} pt-[clamp(6px,0.55vw,11px)]`}>
-            {children}
-          </div>
-        )}
+        {children}
+      </p>
+      {/* Who sent it and the reactions share one line, so they still fit when the tile is short */}
+      <div ref={foot} className="mt-[clamp(4px,0.4vw,8px)] flex shrink-0 flex-wrap items-center gap-x-[clamp(8px,0.7vw,14px)] gap-y-1">
+        {footer}
       </div>
-      <style>{`@keyframes kudos-scroll { from { transform: translateY(0) } to { transform: translateY(var(--kudos-scroll)) } }`}</style>
     </div>
   );
 }
 
 /**
- * Kudos as a tile (Together zone): the latest kudos large, the earlier ones underneath (scrolling
- * when they don't fit), and the full-screen celebration when a new one arrives. Each kudos stays
- * until its end date.
+ * Kudos as a tile (Together zone): one kudos at a time, large. With more than one, they glide up
+ * on their own, newest first and round again. A new one gets the full-screen celebration.
+ * Each kudos stays until its end date.
  */
 export function KudosTile() {
   const { messages: all } = usePositiveMessages();
@@ -241,7 +286,7 @@ export function KudosTile() {
   const playerNames = useMemo(() => [...avatars.keys()], [avatars]);
   const messages = useLiveKudos(all);
   const celebrating = useCelebration(all);
-  const [latest, ...earlier] = messages;
+  const { at, current, previous, onMouseMove, onMouseLeave } = useKudosTurn(messages);
   // On a laptop the tile is clickable: react right here, or open Kudos on the Play page
   const navigate = useNavigate();
   const me = useMe();
@@ -249,41 +294,46 @@ export function KudosTile() {
   const openKudos = () => navigate("/play?tab=kudos");
   const react = (kudosId: string) => (emoji: string) => (me ? toggle.mutate({ kudosId, emoji }) : openKudos());
 
+  const slide = (m: PositiveMessage, leaving: boolean) => (
+    <KudosSlide
+      key={m.id}
+      hidden={leaving}
+      className={leaving ? "kudos-leave" : previous ? "kudos-enter" : "animate-in fade-in duration-500"}
+      footer={
+        <>
+          <span className="text-muted-foreground text-[clamp(12px,0.85vw,18px)]">
+            {m.created_by && <>from <PlayerAvatar avatar={avatars.get(m.created_by)} name={m.created_by} size="1.3em" tv /> {m.created_by} · </>}
+            {ago(m.created_at)}
+          </span>
+          <ReactionBar size="tv" reactions={forKudos(m.id)} onReact={react(m.id)} />
+        </>
+      }
+    >
+      <Rendered segments={parseKudos(m.message, playerNames).segments} avatars={avatars} />
+    </KudosSlide>
+  );
+
   return (
-    <Card onClick={openKudos} className={`h-full min-h-0 flex flex-col overflow-hidden p-[clamp(11px,0.95vw,22px)] gap-[clamp(8px,0.7vw,14px)] ${ACTIONABLE}`}>
+    <Card
+      onClick={openKudos}
+      onMouseMove={onMouseMove}
+      onMouseLeave={onMouseLeave}
+      className={`h-full min-h-0 flex flex-col overflow-hidden p-[clamp(11px,0.95vw,22px)] gap-[clamp(8px,0.7vw,14px)] ${ACTIONABLE}`}
+    >
       <span className="tile-label flex items-center gap-[0.4em]">
         {/* A little pop each time new kudos arrive */}
-        <HeartFaceIcon key={latest?.id ?? "none"} className="h-[1.6em] w-[1.6em] text-primary animate-in zoom-in-50 duration-500" />
+        <HeartFaceIcon key={messages[0]?.id ?? "none"} className="h-[1.6em] w-[1.6em] text-primary animate-in zoom-in-50 duration-500" />
         Kudos
+        {messages.length > 1 && (
+          <span className="ml-auto font-normal tabular-nums text-muted-foreground">
+            {at + 1} of {messages.length}
+          </span>
+        )}
       </span>
-      {latest ? (
-        // "safe" centring: when it doesn't fit, it starts at the top instead of spilling over the title
-        <div className={`flex min-h-0 flex-1 flex-col gap-[clamp(8px,0.7vw,14px)] overflow-hidden ${earlier.length < 2 ? "[justify-content:safe_center]" : ""}`}>
-          <div key={latest.id} className="animate-in fade-in slide-in-from-bottom-2 duration-500">
-            <p className={`font-semibold tracking-tight leading-[1.3] line-clamp-2 ${earlier.length < 2 ? "text-[clamp(18px,1.6vw,36px)]" : "text-[clamp(17px,1.45vw,32px)]"}`}>
-              <Rendered segments={parseKudos(latest.message, playerNames).segments} avatars={avatars} />
-            </p>
-            {/* Who sent it and the reactions share one line, so they still fit when the tile is short */}
-            <div className="mt-[clamp(4px,0.4vw,8px)] flex flex-wrap items-center gap-x-[clamp(8px,0.7vw,14px)] gap-y-1">
-              <span className="text-muted-foreground text-[clamp(12px,0.85vw,18px)]">
-                {latest.created_by && <>from <PlayerAvatar avatar={avatars.get(latest.created_by)} name={latest.created_by} size="1.3em" tv /> {latest.created_by} · </>}
-                {ago(latest.created_at)}
-              </span>
-              <ReactionBar size="tv" reactions={forKudos(latest.id)} onReact={react(latest.id)} />
-            </div>
-          </div>
-          {/* Earlier kudos: when they don't all fit, they scroll by slowly on their own */}
-          <AutoScroll className={`pt-[clamp(2px,0.2vw,4px)] ${earlier.length < 2 ? "" : "flex-1"}`}>
-            {earlier.slice(0, 40).map((m) => (
-              <p key={m.id} className="truncate text-[clamp(13px,0.95vw,20px)] animate-in fade-in duration-500">
-                💛 <Rendered segments={parseKudos(m.message, playerNames).segments} avatars={avatars} />
-                {m.created_by && <span className="text-muted-foreground"> · {m.created_by}</span>}
-                {forKudos(m.id).length > 0 && (
-                  <span className="text-muted-foreground"> · {forKudos(m.id).map((r) => `${r.emoji}${r.count}`).join(" ")}</span>
-                )}
-              </p>
-            ))}
-          </AutoScroll>
+      {current ? (
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+          {previous && slide(previous, true)}
+          {slide(current, false)}
         </div>
       ) : (
         <p className="m-auto text-center text-muted-foreground text-[clamp(14px,1.05vw,22px)]">{EMPTY_MSG} ✨</p>

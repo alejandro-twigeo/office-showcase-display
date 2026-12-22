@@ -1,0 +1,16 @@
+/* Kudos tile: one kudos glides up and out while the next one follows from below */
+@keyframes kudos-enter {
+  from { transform: translateY(100%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes kudos-leave {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-100%); opacity: 0; }
+}
+.kudos-enter { animation: kudos-enter 1.1s cubic-bezier(0.65, 0, 0.35, 1) both; }
+.kudos-leave { animation: kudos-leave 1.1s cubic-bezier(0.65, 0, 0.35, 1) both; }
+/* Reduced motion: still take turns, just without the glide */
+@media (prefers-reduced-motion: reduce) {
+  .kudos-enter { animation: none; }
+  .kudos-leave { animation: none; visibility: hidden; }
+}
