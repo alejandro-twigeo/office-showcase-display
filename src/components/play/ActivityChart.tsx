@@ -15,7 +15,7 @@ const PALETTE = ["hsl(var(--primary))", "#3D8BFF", "#17C3AE", "#9A62FF", "#F2588
 
 /* What sits at the end of each line: the office's flag or the department's icon */
 const FLAG_BY_CITY = Object.fromEntries(Object.values(OFFICES).map((o) => [o.city, o.flag]));
-const DEPT_ICON: Record<string, string> = { Analytics: "📊", Business: "💼", Creative: "🎨", "People & Culture": "🤝", Marketing: "📣" };
+const DEPT_ICON: Record<string, string> = { Analytics: "📊", Business: "💼", Creative: "🎨", "People & Culture": "🤝", GM: "📣" };
 const MARK = 22; // px
 
 function EndMark({ x, y, emoji, faded }: { x: number; y: number; emoji: string; faded: boolean }) {

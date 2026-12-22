@@ -169,7 +169,7 @@ export const COLOURS = ["#EB6834", "#2A78D6", "#1BAF7A", "#4A3AA7", "#E2B100"];
 export const GREY = "#98A1AE";
 export const MAX_PEOPLE = 4;
 
-export const DEPARTMENTS: Record<string, string> = { Analytics: "📊", Business: "💼", Creative: "🎨", "People & Culture": "🤝", Marketing: "📣" };
+export const DEPARTMENTS: Record<string, string> = { Analytics: "📊", Business: "💼", Creative: "🎨", "People & Culture": "🤝", GM: "📣" };
 
 export interface Group { id: string; label: string; icon: string; colour: string }
 
