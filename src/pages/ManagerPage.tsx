@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useIsAdmin } from '@/hooks/usePlayer';
@@ -24,7 +24,12 @@ import {
   useTvFlowFullscreen,
 } from '@/hooks/useGameIcons';
 import { fetchMapillaryRound } from '@/lib/mapillary';
-import { UsageAnalytics } from '@/components/manager/UsageAnalytics';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ActivityChart } from '@/components/manager/ActivityChart';
+import { PeopleOverview } from '@/components/manager/PeopleOverview';
+import { TodaySummary, type Todo } from '@/components/manager/TodaySummary';
+import { useManagerActivity, useNeverJoined, type Period } from '@/hooks/useManagerActivity';
+import { ROWS, VISIT, peopleOn, weekday } from '@/lib/managerActivity';
 import { useIsMobile } from '@/hooks/use-mobile';
 
 const MINI_GAMES = [
@@ -35,15 +40,53 @@ const MINI_GAMES = [
   { id: 'this_or_that', name: 'This or That', emoji: '⚖️' },
   { id: 'sudoku', name: 'Sudoku', emoji: '🔢' },
   { id: 'pairs', name: 'Pairs', emoji: '🃏' },
-  { id: 'labyrinth', name: 'Labyrinth', emoji: '🌀' },
+  { id: 'labyrinth', name: 'Zip', emoji: '🌀' },
 ];
 
+type ManagerTab = 'activity' | 'people' | 'games' | 'tv' | 'device';
+
+/** Date and hour in Stockholm, where the daily reset is set */
+const stockholm = (d: Date) => ({
+  day: d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' }),
+  hour: Number(d.toLocaleString('en-GB', { timeZone: 'Europe/Stockholm', hour: '2-digit', hourCycle: 'h23' })),
+});
+
 export default function ManagerPage() {
-  const isMobileLayout = useIsMobile();
-  const navigate = useNavigate();
   // Admin only, checked by the database (no shared password any more)
   const { data: isAdmin, isLoading: checkingAdmin } = useIsAdmin();
-  const unlocked = !!isAdmin;
+  const navigate = useNavigate();
+
+  if (isAdmin) return <Manager />;
+  return (
+    <div className="min-h-screen bg-background flex items-center justify-center p-4">
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Lock className="h-5 w-5" /> Manager Mode
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {checkingAdmin ? 'Checking…' : 'Admins only. Log in on the Play page with the admin email, then come back here.'}
+          </p>
+          <div className="flex gap-2">
+            <Button variant="outline" className="flex-1" onClick={() => navigate('/play')}>
+              <ArrowLeft className="h-4 w-4 mr-1" /> Play page
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function Manager() {
+  const isMobileLayout = useIsMobile();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<ManagerTab>('activity');
+  const [period, setPeriod] = useState<Period>(30);
+  const activity = useManagerActivity(period);
+  const { data: neverJoined } = useNeverJoined();
   const [debugInfo, setDebugInfo] = useState({
     screenWidth: 0,
     screenHeight: 0,
@@ -111,6 +154,7 @@ export default function ManagerPage() {
 
   // Plant days
   const [plantDays, setPlantDays] = useState<number | null>(null);
+  const [plantEvery, setPlantEvery] = useState<number | null>(null);
 
   useEffect(() => {
     setEditDistParam(String(settings.distance_parameter));
@@ -167,7 +211,6 @@ export default function ManagerPage() {
   }, []);
 
   useEffect(() => {
-    if (!unlocked) return;
     (async () => {
       const { data } = await supabase.from('scoring_settings' as never)
         .select('city_guess_distance_param, city_guess_max_attempts, thisorthat_points_per_q, thisorthat_streak_bonus, sudoku_max_points, sudoku_time_param, pairs_max_points, pairs_time_param, pairs_move_penalty, labyrinth_max_points, labyrinth_time_param, labyrinth_reset_penalty, game_icons')
@@ -197,14 +240,15 @@ export default function ManagerPage() {
     (async () => {
       const { data } = await (supabase as any)
         .from('plants')
-        .select('last_watered_at')
+        .select('last_watered_at, water_interval_days')
         .order('created_at', { ascending: true })
         .limit(1)
         .maybeSingle();
       const last = data?.last_watered_at ? new Date(data.last_watered_at) : null;
+      setPlantEvery(data?.water_interval_days ?? null);
       setPlantDays(last ? Math.floor((Date.now() - last.getTime()) / (1000 * 60 * 60 * 24)) : null);
     })();
-  }, [unlocked]);
+  }, []);
 
 
   const handleSave = async () => {
@@ -292,34 +336,34 @@ export default function ManagerPage() {
     }
   };
 
-  if (!unlocked) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
-        <Card className="w-full max-w-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Lock className="h-5 w-5" /> Manager Mode
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {checkingAdmin ? 'Checking…' : 'Admins only. Log in on the Play page with the admin email, then come back here.'}
-            </p>
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={() => navigate('/play')}>
-                <ArrowLeft className="h-4 w-4 mr-1" /> Play page
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
+  // What needs a look today
+  const todos = useMemo(() => {
+    const list: Todo[] = [];
+    const now = stockholm(new Date());
+    const resetDay = schedule?.last_auto_reset_at ? stockholm(new Date(schedule.last_auto_reset_at)).day : null;
+    if (schedule && !schedule.enabled) {
+      list.push({ text: 'The daily reset is off, so games stay on the same round.', action: 'Turn on', onClick: () => setTab('tv') });
+    } else if (schedule && weekday(now.day) < 5 && now.hour > schedule.reset_hour && resetDay !== now.day) {
+      list.push({ text: "Today's new round didn't start.", action: 'Start it', onClick: () => setTab('tv') });
+    }
+    if (!activity.loading && !activity.missing.length) {
+      const lastFive = activity.days.filter((d) => d < activity.today && weekday(d) < 5 && peopleOn(activity.counts, VISIT, d).size).slice(-5);
+      const quiet = ROWS.filter((r) => r.group === 'games' && !r.hideEmpty && r.id !== 'team_riddle' && lastFive.length === 5 && !lastFive.some((d) => peopleOn(activity.counts, r.id, d).size));
+      if (quiet.length) list.push({ text: `Nobody played ${quiet.map((r) => r.name).join(', ')} in the last 5 workdays.` });
+    }
+    if (neverJoined?.length) {
+      list.push({ text: `${neverJoined.length} ${neverJoined.length === 1 ? 'person' : 'people'} on the team list never signed up.`, action: 'See who', onClick: () => setTab('people') });
+    }
+    if (plantDays != null && plantEvery != null && plantDays >= plantEvery) {
+      list.push({ text: `The plant was last watered ${plantDays} days ago.` });
+    }
+    return list;
+  }, [schedule, activity, neverJoined, plantDays, plantEvery]);
 
   return (
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-10 bg-background/95 backdrop-blur border-b px-4 py-3">
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
+        <div className="max-w-6xl mx-auto flex items-center justify-between">
           <Button variant="ghost" size="sm" onClick={() => navigate('/play')}>
             <ArrowLeft className="h-4 w-4 mr-1" /> Back to Play
           </Button>
@@ -337,7 +381,56 @@ export default function ManagerPage() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto p-4 space-y-6">
+      <main className="max-w-6xl mx-auto p-4">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as ManagerTab)}>
+          <div className="-mx-4 overflow-x-auto px-4">
+            <TabsList>
+              <TabsTrigger value="activity">Activity</TabsTrigger>
+              <TabsTrigger value="people">People</TabsTrigger>
+              <TabsTrigger value="games">Games</TabsTrigger>
+              <TabsTrigger value="tv">TV and rounds</TabsTrigger>
+              <TabsTrigger value="device">Device</TabsTrigger>
+            </TabsList>
+          </div>
+
+          {(tab === 'activity' || tab === 'people') && activity.missing.length > 0 && (
+            <p role="alert" className="mt-4 text-sm text-destructive">
+              Couldn't load: {activity.missing.join(', ')}. The numbers below are missing those. Reload to try again.
+            </p>
+          )}
+
+          <TabsContent value="activity" className="mt-5 space-y-6">
+            {activity.loading ? (
+              <p className="py-16 text-center text-sm text-muted-foreground">Loading activity…</p>
+            ) : (
+              <>
+                <TodaySummary data={activity} todos={todos} />
+                <Card>
+                  <CardContent className="p-3 sm:p-5">
+                    <ActivityChart data={activity} period={period} onPeriod={setPeriod} />
+                  </CardContent>
+                </Card>
+                <p className="text-xs text-muted-foreground">
+                  "Came in" is anyone who opened the Play page logged in, or did anything here. Page openings are only logged from 27 Nov 2026.
+                  Songs YouTube Mix adds by itself aren't counted.
+                </p>
+              </>
+            )}
+          </TabsContent>
+
+          <TabsContent value="people" className="mt-5 space-y-4">
+            <Select value={String(period)} onValueChange={(v) => setPeriod(v === 'all' ? 'all' : (Number(v) as Period))}>
+              <SelectTrigger className="h-9 w-40 text-sm" aria-label="Period"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="30">Last 30 days</SelectItem>
+                <SelectItem value="90">Last 3 months</SelectItem>
+                <SelectItem value="all">All time</SelectItem>
+              </SelectContent>
+            </Select>
+            {activity.loading ? <p className="text-sm text-muted-foreground">Loading people…</p> : <PeopleOverview data={activity} neverJoined={neverJoined} />}
+          </TabsContent>
+
+          <TabsContent value="games" className="mt-5 space-y-6">
         {/* Game Icons */}
         <Card>
           <CardHeader className="pb-2">
@@ -477,7 +570,7 @@ export default function ManagerPage() {
                   <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14">Move pen</span><Input type="number" value={editPairsMovePen} onChange={(e) => setEditPairsMovePen(e.target.value)} className="h-6 text-xs flex-1" /></div>
                 </div>
                 <div className="space-y-1">
-                  <p className="text-xs font-medium">🌀 Labyrinth</p>
+                  <p className="text-xs font-medium">🌀 Zip</p>
                   <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14">Max pts</span><Input type="number" value={editLabMax} onChange={(e) => setEditLabMax(e.target.value)} className="h-6 text-xs flex-1" /></div>
                   <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14">Time</span><Input type="number" value={editLabTime} onChange={(e) => setEditLabTime(e.target.value)} className="h-6 text-xs flex-1" /></div>
                   <div className="flex items-center gap-1"><span className="text-xs text-muted-foreground w-14">Reset pen</span><Input type="number" value={editLabResetPen} onChange={(e) => setEditLabResetPen(e.target.value)} className="h-6 text-xs flex-1" /></div>
@@ -497,6 +590,9 @@ export default function ManagerPage() {
           </CardContent>
         </Card>
 
+          </TabsContent>
+
+          <TabsContent value="tv" className="mt-5 space-y-6">
         {/* Round Management */}
         <Card>
           <CardHeader className="pb-2">
@@ -560,12 +656,16 @@ export default function ManagerPage() {
               </div>
               <Switch checked={editTvFlowFullscreen} onCheckedChange={setEditTvFlowFullscreen} />
             </div>
+            <Button size="sm" className="w-full" onClick={handleSave} disabled={updateSettings.isPending}>
+              {updateSettings.isPending ? 'Saving…' : 'Save TV settings'}
+            </Button>
+            {updateSettings.isSuccess && <p className="text-xs text-center text-primary mt-1">Saved!</p>}
           </CardContent>
         </Card>
 
-        {/* Usage Analytics */}
-        <UsageAnalytics />
+          </TabsContent>
 
+          <TabsContent value="device" className="mt-5 space-y-6">
         {/* Device Debug */}
         <Card>
           <CardHeader className="pb-2">
@@ -637,11 +737,8 @@ export default function ManagerPage() {
             </div>
           </CardContent>
         </Card>
-
-        {/* Info */}
-        <p className="text-xs text-muted-foreground text-center">
-          Days since last watered: {plantDays == null ? 'unknown' : plantDays} · {onlineUsers} online
-        </p>
+          </TabsContent>
+        </Tabs>
       </main>
     </div>
   );
